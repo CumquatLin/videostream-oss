@@ -73,7 +73,7 @@ from vsd_oss.ocr_engine import PaddleOcrEngine
 from vsd_oss.config import load_config
 cfg = load_config('config/open_source_pipeline.json')
 engine = PaddleOcrEngine(cfg.ocr)
-engine.warmup()
+engine.prepare()
 print('PaddleOCR 模型就绪')
 " 2>nul
 if %errorlevel% neq 0 (
