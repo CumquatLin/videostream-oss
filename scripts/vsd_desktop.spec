@@ -16,11 +16,13 @@ PROJECT_ROOT = Path(SPECPATH).parent
 datas = [
     # Config files
     (str(PROJECT_ROOT / "config"), "config"),
-    # CnOCR models (if downloaded)
-    (str(PROJECT_ROOT / ".model-cache"), ".model-cache"),
     # Sample video
     (str(PROJECT_ROOT / "samples"), "samples"),
 ]
+
+model_cache = PROJECT_ROOT / ".model-cache"
+if model_cache.exists():
+    datas.append((str(model_cache), ".model-cache"))
 
 # ---------- Collect hidden imports ----------
 # PyInstaller cannot detect dynamic imports in vsd_oss modules
