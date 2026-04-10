@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv-oss/
+.venv-build/
+*.egg
+
+# Build artifacts
+build/
+build_manual/
+build_manual_default/
+build_manual_ffmpeg/
+build_dll/
+dist/
+*.spec
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets / local credentials
+.env
+.env.*
+aa.json
+
+# Models (large, download on demand)
+.model-cache/
+
+# Output
+output/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake

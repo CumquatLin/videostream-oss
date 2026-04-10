@@ -1,0 +1,35 @@
+{
+  "mode": "fast",
+  "input": {
+    "type": "file",
+    "url": "./samples/input.mp4",
+    "loop_enabled": true,
+    "use_source_timing": true,
+    "rtsp_transport": "tcp",
+    "reconnect_delay_ms": 1000
+  },
+  "output": {
+    "enable_preview": true,
+    "enable_stream": false,
+    "stream_url": ""
+  },
+  "pipeline": {
+    "queue_size": 4,
+    "drop_policy": "drop_oldest",
+    "width": 640,
+    "height": 360,
+    "frame_interval_ms": 120
+  },
+  "processing": {
+    "enable_ocr_stub": true,
+    "enable_temporal_stub": true,
+    "enable_mask_stub": true,
+    "emit_debug_events": true,
+    "enable_python_bridge": false,
+    "python_config_path": "config/open_source_pipeline.json"
+  },
+  "models": {
+    "text_detector": "./models/text_det.onnx",
+    "text_recognizer": "./models/text_rec.onnx"
+  }
+}

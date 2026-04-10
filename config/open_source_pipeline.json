@@ -1,0 +1,122 @@
+{
+  "input": {
+    "source": "samples/input.mp4"
+  },
+  "output": {
+    "target": "output/masked.mp4",
+    "codec": "libx264",
+    "preset": "veryfast",
+    "crf": 23
+  },
+  "ocr": {
+    "backend": "paddle",
+    "lang": "ch",
+    "det": true,
+    "rec": true,
+    "cls": false,
+    "use_angle_cls": false,
+    "threshold": 0.4,
+    "detection_model_name": "PP-OCRv5_mobile_det",
+    "recognition_model_name": "PP-OCRv5_mobile_rec",
+    "max_side_len": 960,
+    "process_every_n_frames": 4,
+    "full_frame_interval": 3,
+    "roi_padding": 32,
+    "roi_merge_gap": 12,
+    "roi_min_size": 20,
+    "max_roi_count": 8,
+    "max_roi_area_ratio": 0.65,
+    "adaptive_interval_factor": 1.1,
+    "device": "auto",
+    "fallback_to_cpu": true,
+    "warmup": true,
+    "low_res_enhancement_enabled": true,
+    "low_res_trigger_max_side": 1080,
+    "low_res_upscale_factor": 3.0,
+    "low_res_preprocess_variants": [
+      "original",
+      "clahe",
+      "sharpen",
+      "otsu"
+    ],
+    "heavy_detection_model_name": "PP-OCRv5_server_det",
+    "heavy_recognition_model_name": "PP-OCRv5_server_rec",
+    "heavy_max_side_len": 1536,
+    "heavy_retry_enabled": true,
+    "heavy_retry_max_pixels": 921600,
+    "heavy_retry_variants": [
+      "clahe",
+      "sharpen"
+    ],
+    "focus_region_names": [
+      "upper_text",
+      "center_card",
+      "lower_map"
+    ],
+    "cnocr_rec_model_name": "densenet_lite_136-gru",
+    "cnocr_det_model_name": "ch_PP-OCRv5_det",
+    "cnocr_context": "cpu",
+    "cnocr_rec_root": ".model-cache/cnocr",
+    "cnocr_det_root": ".model-cache/cnstd"
+  },
+  "realtime": {
+    "enabled": true,
+    "pace_to_input_fps": true,
+    "drop_frames_when_behind": true,
+    "max_lag_frames": 5.0,
+    "ocr_lag_threshold_frames": 2.0,
+    "max_drop_batch": 5,
+    "capture_queue_size": 8,
+    "ocr_queue_size": 4,
+    "ocr_result_queue_size": 6,
+    "output_queue_size": 8
+  },
+  "privacy": {
+    "enable_presidio": false,
+    "enabled_entities": [
+      "PERSON",
+      "PHONE_NUMBER",
+      "ID_CARD",
+      "ADDRESS",
+      "CUSTOM_ID",
+      "CUSTOM_TEXT"
+    ],
+    "custom_keywords": [
+      "姓名",
+      "住址",
+      "地址",
+      "身份证号",
+      "手机号",
+      "客户编号"
+    ]
+  },
+  "tracker": {
+    "enabled": true,
+    "backend": "norfair",
+    "distance_threshold": 50.0,
+    "hit_counter_max": 4,
+    "initialization_delay": 1,
+    "ttl_frames": 10
+  },
+  "mask": {
+    "default_style": "solid",
+    "default_padding": 16,
+    "default_min_width": 0,
+    "default_min_height": 0,
+    "entity_styles": {
+      "PERSON": "mosaic",
+      "PHONE_NUMBER": "solid",
+      "ID_CARD": "solid",
+      "ADDRESS": "blur",
+      "CUSTOM_ID": "solid",
+      "CUSTOM_TEXT": "solid"
+    },
+    "entity_padding": {
+      "PHONE_NUMBER": 20,
+      "ID_CARD": 20,
+      "PERSON": 12,
+      "ADDRESS": 12
+    }
+  },
+  "debug": false
+}

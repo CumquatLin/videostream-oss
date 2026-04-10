@@ -1,0 +1,3 @@
+This is a placeholder binary-like input for the file decoder stub.
+It lets the demo exercise a real file-open and byte-read path before FFmpeg is integrated.
+1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
