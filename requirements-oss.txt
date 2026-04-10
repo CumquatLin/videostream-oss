@@ -1,6 +1,7 @@
 numpy>=1.26
 opencv-python>=4.9
 paddleocr>=2.7
+paddlepaddle>=3.0
 presidio-analyzer>=2.2
 norfair>=2.2
 PyQt6>=6.6
