@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import field
+from typing import Any, Tuple
+
+from .dataclass_compat import dataclass
 
 
-BBox = tuple[int, int, int, int]
+BBox = Tuple[int, int, int, int]
 
 
 @dataclass(slots=True)

@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from .config import PipelineConfig
+from .capture_devices import choose_default_capture_source, list_capture_devices
 from .ffmpeg_io import FfmpegRawWriter
 from .masking import MaskRenderer
 from .models import BBox, Detection, FramePacket, FrameStats, OcrResult, OcrTask
@@ -514,6 +515,9 @@ def _open_video_capture(source: str) -> tuple[Any, str]:
 
     backend, device = _parse_capture_source(source)
     if backend == "avfoundation":
+        if device == "auto":
+            index, resolved_source = _resolve_auto_capture_index()
+            return cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION), f"avfoundation auto -> {resolved_source}"
         if not device.isdigit():
             raise RuntimeError(
                 "avfoundation source must use a numeric device index, for example 'avfoundation:1'. "
@@ -522,19 +526,36 @@ def _open_video_capture(source: str) -> tuple[Any, str]:
         index = int(device)
         return cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION), f"avfoundation device index {index}"
     if backend == "camera":
+        if device == "auto":
+            index, resolved_source = _resolve_auto_capture_index()
+            return cv2.VideoCapture(index), f"camera auto -> {resolved_source}"
         if not device.isdigit():
-            raise RuntimeError("camera source must use a numeric device index, for example 'camera:1'")
+            raise RuntimeError("camera source must use a numeric device index or 'auto', for example 'camera:1'")
         index = int(device)
         return cv2.VideoCapture(index), f"camera device index {index}"
     if backend == "dshow":
+        if device == "auto":
+            index, resolved_source = _resolve_auto_capture_index()
+            return cv2.VideoCapture(index, cv2.CAP_DSHOW), f"dshow auto -> {resolved_source}"
         if not device.isdigit():
             raise RuntimeError(
-                "dshow source must use a numeric device index, for example 'dshow:0'. "
+                "dshow source must use a numeric device index or 'auto', for example 'dshow:0'. "
                 "Run `python scripts/list_capture_devices.py` first."
             )
         index = int(device)
         return cv2.VideoCapture(index, cv2.CAP_DSHOW), f"dshow device index {index}"
     return cv2.VideoCapture(source), source
+
+
+def _resolve_auto_capture_index() -> tuple[int, str]:
+    devices = list_capture_devices(15)
+    selected_source = choose_default_capture_source(devices)
+    if not selected_source:
+        raise RuntimeError("no capture devices found while resolving an automatic capture source")
+    _, selected_device = _parse_capture_source(selected_source)
+    if not selected_device.isdigit():
+        raise RuntimeError(f"automatic capture source resolved to a non-numeric device: {selected_source}")
+    return int(selected_device), selected_source
 
 
 def _parse_capture_source(source: str) -> tuple[str | None, str]:

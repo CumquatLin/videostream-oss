@@ -12,7 +12,7 @@ PYTHON_ROOT = ROOT / "python"
 if str(PYTHON_ROOT) not in sys.path:
     sys.path.insert(0, str(PYTHON_ROOT))
 
-from vsd_oss.capture_devices import list_capture_devices
+from vsd_oss.capture_devices import choose_default_capture_source, list_capture_devices
 
 
 def main() -> int:
@@ -26,11 +26,17 @@ def main() -> int:
     if sys.platform == "darwin":
         print("Platform: macOS (AVFoundation)")
     elif sys.platform == "win32":
-        print("Platform: Windows (DirectShow)")
+        print("Platform: Windows (Camera / MSMF)")
     else:
         print(f"Platform: {sys.platform} (device enumeration may not be supported)")
 
-    devices = list_capture_devices(args.max_index)
+    try:
+        devices = list_capture_devices(args.max_index)
+    except RuntimeError as exc:
+        print(f"Failed to enumerate capture devices: {exc}")
+        if sys.platform == "win32":
+            print("  Tip: Run `python -m pip install -r requirements-oss.txt` in the same Python environment.")
+        return 2
     if not devices:
         print("No capture devices found.")
         if sys.platform == "darwin":
@@ -47,11 +53,15 @@ def main() -> int:
         source_str = f"source={dev.source}" if dev.source else "no source string"
         print(f"  [{status}] {i}: {dev.name}  ({size} {fps})  {source_str}")
 
+    preferred_source = choose_default_capture_source(devices)
+    if preferred_source:
+        print(f"\nPreferred default source: {preferred_source}")
+
     print("\nUsage example:")
     if sys.platform == "darwin":
         print("  python scripts/run_oss_pipeline.py --input avfoundation:0")
     elif sys.platform == "win32":
-        print("  python scripts/run_oss_pipeline.py --input dshow:0")
+        print("  python scripts/run_oss_pipeline.py --input camera:0")
     else:
         print("  python scripts/run_oss_pipeline.py --input /path/to/video.mp4")
 

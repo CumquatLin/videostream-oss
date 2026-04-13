@@ -21,6 +21,7 @@ dist/
 .vscode/
 *.swp
 *.swo
+.vsd-cache/
 
 # OS
 .DS_Store

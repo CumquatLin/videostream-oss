@@ -87,7 +87,7 @@ except ImportError:
     )
     _QT_VERSION = 5
 
-from .capture_devices import list_capture_devices
+from .capture_devices import choose_default_capture_source, list_capture_devices
 from .config import PipelineConfig, load_config
 from .pipeline import VideoPrivacyPipeline
 
@@ -590,6 +590,7 @@ class DesktopApp(QMainWindow):
         self._cancel_event = threading.Event()
         self._preview_pixmap: QPixmap | None = None
         self._capture_device_options: list[tuple[str, str]] = []
+        self._device_scan_worker: threading.Thread | None = None
 
         # 统计
         self._frame_count = 0
@@ -1053,6 +1054,22 @@ class DesktopApp(QMainWindow):
     # 设备扫描
     # -----------------------------------------------------------------------
     def _scan_devices(self) -> None:
+        if self._device_scan_worker is not None and self._device_scan_worker.is_alive():
+            return
+
+        self._append_log("姝ｅ湪鎵弿瀹炴椂璁惧...")
+
+        def worker() -> None:
+            try:
+                devices = list_capture_devices(8)
+                self._event_queue.put(("devices_scanned", devices))
+            except Exception as exc:
+                self._event_queue.put(("devices_scan_error", str(exc)))
+
+        self._device_scan_worker = threading.Thread(target=worker, daemon=True)
+        self._device_scan_worker.start()
+        return
+
         try:
             devices = list_capture_devices(8)
         except Exception as exc:
@@ -1076,10 +1093,53 @@ class DesktopApp(QMainWindow):
         self.device_combo.blockSignals(False)
 
         if options:
-            self.device_combo.setCurrentIndex(0)
-            self._apply_selected_device(0)
+            current_source = self.input_edit.text().strip()
+            selected_source = ""
+            if _is_live_capture_source(current_source) and any(source == current_source for _, source in options):
+                selected_source = current_source
+            else:
+                selected_source = choose_default_capture_source(devices) or options[0][1]
+            selected_index = next(
+                (index for index, (_, source) in enumerate(options) if source == selected_source),
+                0,
+            )
+            self.device_combo.setCurrentIndex(selected_index)
+            self._apply_selected_device(selected_index)
 
         self._append_log(f"已扫描到 {len(options)} 个可用实时视频设备")
+
+    def _apply_scanned_devices(self, devices: list[Any]) -> None:
+        options: list[tuple[str, str]] = []
+        for item in devices:
+            if not item.source:
+                continue
+            size = f"{item.width}x{item.height}" if item.width and item.height else "鏈煡鍒嗚鲸鐜?"
+            fps = f"{item.fps:.2f}fps" if item.fps else "鏈煡甯х巼"
+            label = f"{item.name} [{item.source}] {size} {fps}"
+            options.append((label, item.source))
+
+        self._capture_device_options = options
+        self.device_combo.blockSignals(True)
+        self.device_combo.clear()
+        for label, _ in options:
+            self.device_combo.addItem(label)
+        self.device_combo.blockSignals(False)
+
+        if options:
+            current_source = self.input_edit.text().strip()
+            selected_source = ""
+            if _is_live_capture_source(current_source) and any(source == current_source for _, source in options):
+                selected_source = current_source
+            else:
+                selected_source = choose_default_capture_source(devices) or options[0][1]
+            selected_index = next(
+                (index for index, (_, source) in enumerate(options) if source == selected_source),
+                0,
+            )
+            self.device_combo.setCurrentIndex(selected_index)
+            self._apply_selected_device(selected_index)
+
+        self._append_log(f"宸叉壂鎻忓埌 {len(options)} 涓彲鐢ㄥ疄鏃惰棰戣澶?")
 
     def _apply_selected_device(self, index: int) -> None:
         if index < 0 or index >= len(self._capture_device_options):
@@ -1299,6 +1359,12 @@ class DesktopApp(QMainWindow):
                     self._sig_error.emit(str(payload))
                 elif kind == "frame_stats":
                     self._sig_frame_stats.emit(payload)
+                elif kind == "devices_scanned":
+                    self._device_scan_worker = None
+                    self._apply_scanned_devices(payload)
+                elif kind == "devices_scan_error":
+                    self._device_scan_worker = None
+                    self._append_log(f"鎵弿瀹炴椂璁惧澶辫触: {payload}")
         except queue.Empty:
             pass
 

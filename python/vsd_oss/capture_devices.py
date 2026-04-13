@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass
 
 
-@dataclass(slots=True)
+@dataclass
 class CaptureDevice:
     name: str
     model: str = ""
@@ -18,6 +18,77 @@ class CaptureDevice:
     available: bool = False
     kind: str = "video"
     manufacturer: str = ""
+
+
+def _import_cv2_or_raise() -> object:
+    try:
+        import cv2
+    except ModuleNotFoundError as exc:
+        raise RuntimeError(
+            "opencv-python is not installed. Install dependencies from requirements-oss.txt first."
+        ) from exc
+    return cv2
+
+
+def _parse_source_index(source: str) -> int:
+    _, _, raw_index = source.partition(":")
+    try:
+        return int(raw_index.strip())
+    except ValueError:
+        return -1
+
+
+def _capture_preference_score(device: CaptureDevice) -> tuple[int, int]:
+    normalized = " ".join(
+        part
+        for part in [
+            device.name,
+            device.model,
+            device.unique_id,
+            device.manufacturer,
+            device.source,
+        ]
+        if part
+    ).lower()
+    score = 0
+    if any(keyword in normalized for keyword in ("ugreen", "capture", "cam link", "hdmi", "usb video")):
+        score += 100
+    if any(keyword in normalized for keyword in ("webcam", "integrated", "facetime", "front camera")):
+        score -= 50
+    return score, _parse_source_index(device.source)
+
+
+def _list_windows_camera_names() -> list[str]:
+    if sys.platform != "win32":
+        return []
+    try:
+        result = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "Get-PnpDevice -PresentOnly -Class Camera | "
+                "Select-Object -ExpandProperty FriendlyName | ConvertTo-Json -Compress",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return []
+
+    payload = result.stdout.strip()
+    if not payload:
+        return []
+    try:
+        parsed = json.loads(payload)
+    except json.JSONDecodeError:
+        return []
+    if isinstance(parsed, list):
+        return [item for item in parsed if isinstance(item, str)]
+    if isinstance(parsed, str):
+        return [parsed]
+    return []
 
 
 def system_profiler_json(data_type: str) -> list[dict]:
@@ -121,21 +192,20 @@ def merge_macos_capture_devices(max_index: int) -> list[CaptureDevice]:
 
 
 # ---------------------------------------------------------------------------
-# Windows (DirectShow) device enumeration
+# Windows camera enumeration
 # ---------------------------------------------------------------------------
 
 def list_windows_video_devices() -> list[CaptureDevice]:
-    """Enumerate video capture devices on Windows via DirectShow."""
+    """Enumerate video capture devices on Windows via Media Foundation."""
     if sys.platform != "win32":
         return []
-    try:
-        import cv2
-    except ModuleNotFoundError:
-        return []
+    cv2 = _import_cv2_or_raise()
+    camera_names = _list_windows_camera_names()
+    probe_limit = len(camera_names) if camera_names else 10
 
     devices: list[CaptureDevice] = []
-    for index in range(10):
-        cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+    for index in range(probe_limit):
+        cap = cv2.VideoCapture(index, cv2.CAP_MSMF)
         if not cap.isOpened():
             cap.release()
             continue
@@ -145,10 +215,10 @@ def list_windows_video_devices() -> list[CaptureDevice]:
         cap.release()
         devices.append(
             CaptureDevice(
-                name=f"DirectShow {index}",
+                name=camera_names[index] if index < len(camera_names) else f"Camera {index}",
                 model="",
-                unique_id=f"dshow:{index}",
-                source=f"dshow:{index}",
+                unique_id=f"camera:{index}",
+                source=f"camera:{index}",
                 width=width,
                 height=height,
                 fps=fps,
@@ -159,18 +229,18 @@ def list_windows_video_devices() -> list[CaptureDevice]:
     return devices
 
 
-def probe_dshow_indices(max_index: int) -> list[CaptureDevice]:
-    """Probe DirectShow device indices up to *max_index* and return available ones."""
+def probe_windows_camera_indices(max_index: int) -> list[CaptureDevice]:
+    """Probe Windows camera indices up to *max_index* and return available ones."""
     if sys.platform != "win32":
         return []
-    try:
-        import cv2
-    except ModuleNotFoundError:
-        return []
+    cv2 = _import_cv2_or_raise()
+    camera_names = _list_windows_camera_names()
+    if camera_names:
+        max_index = min(max_index, len(camera_names) - 1)
 
     devices: list[CaptureDevice] = []
     for index in range(max(0, max_index) + 1):
-        cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+        cap = cv2.VideoCapture(index, cv2.CAP_MSMF)
         opened = cap.isOpened()
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0) if opened else 0
         height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0) if opened else 0
@@ -178,8 +248,8 @@ def probe_dshow_indices(max_index: int) -> list[CaptureDevice]:
         cap.release()
         devices.append(
             CaptureDevice(
-                name=f"DirectShow {index}",
-                source=f"dshow:{index}",
+                name=camera_names[index] if index < len(camera_names) else f"Camera {index}",
+                source=f"camera:{index}",
                 width=width,
                 height=height,
                 fps=fps,
@@ -191,8 +261,8 @@ def probe_dshow_indices(max_index: int) -> list[CaptureDevice]:
 
 
 def merge_windows_capture_devices(max_index: int) -> list[CaptureDevice]:
-    """Merge Windows DirectShow device list with probed results."""
-    probed = [d for d in probe_dshow_indices(max_index) if d.available]
+    """Merge Windows camera list with probed results."""
+    probed = [d for d in probe_windows_camera_indices(max_index) if d.available]
     return probed
 
 
@@ -207,3 +277,25 @@ def list_capture_devices(max_index: int = 8) -> list[CaptureDevice]:
     elif sys.platform == "win32":
         return merge_windows_capture_devices(max_index)
     return []
+
+
+def choose_default_capture_source(devices: list[CaptureDevice]) -> str:
+    """Pick the default live source for the current platform."""
+    available = [device for device in devices if device.available and device.source]
+    if not available:
+        return ""
+    if sys.platform == "win32":
+        camera_names = _list_windows_camera_names()
+        if camera_names:
+            max_real_index = len(camera_names) - 1
+            real_devices = [
+                device for device in available
+                if 0 <= _parse_source_index(device.source) <= max_real_index
+            ]
+            if real_devices:
+                available = real_devices
+        # On Windows, integrated webcams usually enumerate first and external
+        # capture cards later, so prefer the strongest capture-card match and
+        # then fall back to the highest available index.
+        return max(available, key=_capture_preference_score).source
+    return available[0].source

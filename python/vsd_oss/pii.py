@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from typing import Any
 
 from .config import LlmConfig, PrivacyConfig
+from .dataclass_compat import dataclass
 from .llm_arbiter import OllamaArbiter
 from .models import Detection, TextRegion
 

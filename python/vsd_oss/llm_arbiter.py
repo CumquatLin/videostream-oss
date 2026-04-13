@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict
-from dataclasses import dataclass
 from typing import Any
 from urllib import error, request
 
 from .config import LlmConfig
+from .dataclass_compat import dataclass
 
 
 @dataclass(slots=True)
