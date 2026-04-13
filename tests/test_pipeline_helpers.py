@@ -1,5 +1,6 @@
 import unittest
 import queue
+from unittest import mock
 
 from python.vsd_oss.models import Detection, OcrResult
 from python.vsd_oss.pipeline import (
@@ -7,8 +8,10 @@ from python.vsd_oss.pipeline import (
     _build_low_res_focus_rois,
     _expand_bbox,
     _merge_bboxes,
+    _open_video_capture,
     _parse_capture_source,
     _put_latest,
+    _resolve_auto_capture_source,
     _select_render_state,
 )
 
@@ -80,6 +83,37 @@ class PipelineHelperTests(unittest.TestCase):
 
     def test_parse_capture_source_leaves_normal_paths_unchanged(self) -> None:
         self.assertEqual(_parse_capture_source("samples/input.mp4"), (None, "samples/input.mp4"))
+
+    @mock.patch("python.vsd_oss.pipeline.choose_default_capture_source", return_value="dshow:3")
+    @mock.patch("python.vsd_oss.pipeline.list_capture_devices", return_value=["dummy"])
+    def test_resolve_auto_capture_source_returns_selected_source(self, mock_list_devices, mock_choose_default) -> None:
+        self.assertEqual(_resolve_auto_capture_source(), "dshow:3")
+        mock_list_devices.assert_called_once_with(15)
+        mock_choose_default.assert_called_once_with(["dummy"])
+
+    @mock.patch("python.vsd_oss.pipeline._resolve_auto_capture_source", return_value="dshow:2")
+    def test_open_video_capture_auto_reuses_resolved_backend(self, _mock_resolve) -> None:
+        class _FakeCapture:
+            pass
+
+        class _FakeCv2:
+            CAP_DSHOW = 700
+            CAP_MSMF = 1400
+            CAP_AVFOUNDATION = 1200
+
+            def __init__(self) -> None:
+                self.calls: list[tuple[int | str, int | None]] = []
+
+            def VideoCapture(self, source, backend=None):
+                self.calls.append((source, backend))
+                return _FakeCapture()
+
+        fake_cv2 = _FakeCv2()
+        with mock.patch.dict("sys.modules", {"cv2": fake_cv2}):
+            capture, desc = _open_video_capture("camera:auto")
+        self.assertIsInstance(capture, _FakeCapture)
+        self.assertEqual(fake_cv2.calls, [(2, fake_cv2.CAP_DSHOW)])
+        self.assertIn("dshow:2", desc)
 
 
 if __name__ == "__main__":

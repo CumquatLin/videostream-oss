@@ -20,6 +20,10 @@ fi
 
 python -m pip install -r "$ROOT_DIR/requirements-oss.txt"
 
+if [[ "${INSTALL_CNOCR:-0}" == "1" ]]; then
+  python -m pip install -r "$ROOT_DIR/requirements-cnocr.txt"
+fi
+
 echo
 echo "environment setup complete"
 echo "activate with: source \"$VENV_DIR/bin/activate\""

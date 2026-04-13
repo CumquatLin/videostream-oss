@@ -26,7 +26,7 @@ def main() -> int:
     if sys.platform == "darwin":
         print("Platform: macOS (AVFoundation)")
     elif sys.platform == "win32":
-        print("Platform: Windows (Camera / MSMF)")
+        print("Platform: Windows (DirectShow preferred, MSMF fallback)")
     else:
         print(f"Platform: {sys.platform} (device enumeration may not be supported)")
 
@@ -61,7 +61,7 @@ def main() -> int:
     if sys.platform == "darwin":
         print("  python scripts/run_oss_pipeline.py --input avfoundation:0")
     elif sys.platform == "win32":
-        print("  python scripts/run_oss_pipeline.py --input camera:0")
+        print("  python scripts/run_oss_pipeline.py --input dshow:0")
     else:
         print("  python scripts/run_oss_pipeline.py --input /path/to/video.mp4")
 

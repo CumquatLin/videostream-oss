@@ -95,7 +95,7 @@ from .pipeline import VideoPrivacyPipeline
 # 路径常量
 # ---------------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = ROOT / "config" / "location_phone_id_mosaic.json"
+DEFAULT_CONFIG = ROOT / "config" / "open_source_pipeline.json"
 
 # ---------------------------------------------------------------------------
 # 平台字体

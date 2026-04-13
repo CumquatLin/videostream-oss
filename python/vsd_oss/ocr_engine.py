@@ -81,7 +81,10 @@ class PaddleOcrEngine:
         try:
             from cnocr import CnOcr
         except ModuleNotFoundError as exc:
-            raise RuntimeError("CnOCR is not installed. Install it into the project venv before using backend='cnocr'.") from exc
+            raise RuntimeError(
+                "CnOCR is not installed. Install the optional OCR extras in the project venv with "
+                "`python -m pip install -r requirements-cnocr.txt` before using backend='cnocr'."
+            ) from exc
 
         rec_root = _resolve_model_root(self._config.cnocr_rec_root)
         det_root = _resolve_model_root(self._config.cnocr_det_root)

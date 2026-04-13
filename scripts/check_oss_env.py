@@ -15,6 +15,11 @@ MODULES = [
     "norfair",
 ]
 
+OPTIONAL_MODULES = [
+    "cnocr",
+    "cnstd",
+]
+
 
 def main() -> int:
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
@@ -29,6 +34,12 @@ def main() -> int:
         except Exception as exc:
             status = 1
             print(f"{module}: MISSING_OR_BROKEN -> {exc.__class__.__name__}: {exc}")
+    for module in OPTIONAL_MODULES:
+        try:
+            importlib.import_module(module)
+            print(f"{module}: OK (optional)")
+        except Exception as exc:
+            print(f"{module}: MISSING_OR_BROKEN (optional) -> {exc.__class__.__name__}: {exc}")
     return status
 
 

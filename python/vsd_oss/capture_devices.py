@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -89,6 +90,45 @@ def _list_windows_camera_names() -> list[str]:
     if isinstance(parsed, str):
         return [parsed]
     return []
+
+
+def _list_windows_dshow_video_names() -> list[str]:
+    if sys.platform != "win32":
+        return []
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-list_devices",
+                "true",
+                "-f",
+                "dshow",
+                "-i",
+                "dummy",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except (FileNotFoundError, OSError):
+        return []
+
+    output = "\n".join(part for part in [result.stdout, result.stderr] if part)
+    devices: list[str] = []
+    inside_video_section = False
+    for line in output.splitlines():
+        if "DirectShow video devices" in line:
+            inside_video_section = True
+            continue
+        if inside_video_section and "DirectShow audio devices" in line:
+            break
+        if not inside_video_section:
+            continue
+        match = re.search(r'"([^"]+)"', line)
+        if match:
+            devices.append(match.group(1).strip())
+    return devices
 
 
 def system_profiler_json(data_type: str) -> list[dict]:
@@ -195,18 +235,19 @@ def merge_macos_capture_devices(max_index: int) -> list[CaptureDevice]:
 # Windows camera enumeration
 # ---------------------------------------------------------------------------
 
-def list_windows_video_devices() -> list[CaptureDevice]:
-    """Enumerate video capture devices on Windows via Media Foundation."""
-    if sys.platform != "win32":
-        return []
+def _probe_windows_video_devices(
+    max_index: int,
+    api_preference: int,
+    source_prefix: str,
+    device_names: list[str],
+    fallback_label: str,
+) -> list[CaptureDevice]:
     cv2 = _import_cv2_or_raise()
-    camera_names = _list_windows_camera_names()
-    probe_limit = len(camera_names) if camera_names else 10
-
     devices: list[CaptureDevice] = []
-    for index in range(probe_limit):
-        cap = cv2.VideoCapture(index, cv2.CAP_MSMF)
-        if not cap.isOpened():
+    for index in range(max(0, max_index) + 1):
+        cap = cv2.VideoCapture(index, api_preference)
+        opened = cap.isOpened()
+        if not opened:
             cap.release()
             continue
         width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
@@ -215,10 +256,10 @@ def list_windows_video_devices() -> list[CaptureDevice]:
         cap.release()
         devices.append(
             CaptureDevice(
-                name=camera_names[index] if index < len(camera_names) else f"Camera {index}",
+                name=device_names[index] if index < len(device_names) else f"{fallback_label} {index}",
                 model="",
-                unique_id=f"camera:{index}",
-                source=f"camera:{index}",
+                unique_id=f"{source_prefix}:{index}",
+                source=f"{source_prefix}:{index}",
                 width=width,
                 height=height,
                 fps=fps,
@@ -229,41 +270,44 @@ def list_windows_video_devices() -> list[CaptureDevice]:
     return devices
 
 
+def list_windows_video_devices(max_index: int = 8) -> list[CaptureDevice]:
+    """Enumerate Windows video devices using the same backend we open later."""
+    if sys.platform != "win32":
+        return []
+    cv2 = _import_cv2_or_raise()
+    dshow_devices = _probe_windows_video_devices(
+        max_index=max_index,
+        api_preference=cv2.CAP_DSHOW,
+        source_prefix="dshow",
+        device_names=_list_windows_dshow_video_names(),
+        fallback_label="DirectShow Device",
+    )
+    if dshow_devices:
+        return dshow_devices
+    return _probe_windows_video_devices(
+        max_index=max_index,
+        api_preference=cv2.CAP_MSMF,
+        source_prefix="camera",
+        device_names=_list_windows_camera_names(),
+        fallback_label="Camera",
+    )
+
+
 def probe_windows_camera_indices(max_index: int) -> list[CaptureDevice]:
     """Probe Windows camera indices up to *max_index* and return available ones."""
     if sys.platform != "win32":
         return []
-    cv2 = _import_cv2_or_raise()
-    camera_names = _list_windows_camera_names()
-    if camera_names:
-        max_index = min(max_index, len(camera_names) - 1)
+    return list_windows_video_devices(max_index=max_index)
 
-    devices: list[CaptureDevice] = []
-    for index in range(max(0, max_index) + 1):
-        cap = cv2.VideoCapture(index, cv2.CAP_MSMF)
-        opened = cap.isOpened()
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0) if opened else 0
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0) if opened else 0
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0) if opened else 0.0
-        cap.release()
-        devices.append(
-            CaptureDevice(
-                name=camera_names[index] if index < len(camera_names) else f"Camera {index}",
-                source=f"camera:{index}",
-                width=width,
-                height=height,
-                fps=fps,
-                available=opened,
-                kind="video",
-            )
-        )
-    return devices
+
+def probe_dshow_indices(max_index: int) -> list[CaptureDevice]:
+    """Backward-compatible alias used by older tests and helper scripts."""
+    return probe_windows_camera_indices(max_index)
 
 
 def merge_windows_capture_devices(max_index: int) -> list[CaptureDevice]:
     """Merge Windows camera list with probed results."""
-    probed = [d for d in probe_windows_camera_indices(max_index) if d.available]
-    return probed
+    return [device for device in probe_windows_camera_indices(max_index) if device.available]
 
 
 # ---------------------------------------------------------------------------
@@ -285,15 +329,9 @@ def choose_default_capture_source(devices: list[CaptureDevice]) -> str:
     if not available:
         return ""
     if sys.platform == "win32":
-        camera_names = _list_windows_camera_names()
-        if camera_names:
-            max_real_index = len(camera_names) - 1
-            real_devices = [
-                device for device in available
-                if 0 <= _parse_source_index(device.source) <= max_real_index
-            ]
-            if real_devices:
-                available = real_devices
+        dshow_devices = [device for device in available if device.source.startswith("dshow:")]
+        if dshow_devices:
+            available = dshow_devices
         # On Windows, integrated webcams usually enumerate first and external
         # capture cards later, so prefer the strongest capture-card match and
         # then fall back to the highest available index.

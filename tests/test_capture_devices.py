@@ -53,14 +53,15 @@ class TestWindowsCaptureDevices(unittest.TestCase):
     def test_list_windows_video_devices_returns_empty_on_linux(self) -> None:
         """On Linux, list_windows_video_devices should return empty."""
         from python.vsd_oss.capture_devices import list_windows_video_devices
-        # We are running on Linux, so this should return []
-        result = list_windows_video_devices()
+        with mock.patch("python.vsd_oss.capture_devices.sys.platform", "linux"):
+            result = list_windows_video_devices()
         self.assertEqual(result, [])
 
     def test_probe_dshow_indices_returns_empty_on_linux(self) -> None:
         """On Linux, probe_dshow_indices should return empty."""
         from python.vsd_oss.capture_devices import probe_dshow_indices
-        result = probe_dshow_indices(4)
+        with mock.patch("python.vsd_oss.capture_devices.sys.platform", "linux"):
+            result = probe_dshow_indices(4)
         self.assertEqual(result, [])
 
     def test_merge_windows_capture_devices_returns_list(self) -> None:

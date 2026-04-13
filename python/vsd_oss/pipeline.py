@@ -514,10 +514,11 @@ def _open_video_capture(source: str) -> tuple[Any, str]:
     import cv2
 
     backend, device = _parse_capture_source(source)
+    if backend in {"avfoundation", "camera", "dshow"} and device == "auto":
+        resolved_source = _resolve_auto_capture_source()
+        capture, resolved_desc = _open_video_capture(resolved_source)
+        return capture, f"{backend} auto -> {resolved_source} ({resolved_desc})"
     if backend == "avfoundation":
-        if device == "auto":
-            index, resolved_source = _resolve_auto_capture_index()
-            return cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION), f"avfoundation auto -> {resolved_source}"
         if not device.isdigit():
             raise RuntimeError(
                 "avfoundation source must use a numeric device index, for example 'avfoundation:1'. "
@@ -526,17 +527,13 @@ def _open_video_capture(source: str) -> tuple[Any, str]:
         index = int(device)
         return cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION), f"avfoundation device index {index}"
     if backend == "camera":
-        if device == "auto":
-            index, resolved_source = _resolve_auto_capture_index()
-            return cv2.VideoCapture(index), f"camera auto -> {resolved_source}"
         if not device.isdigit():
             raise RuntimeError("camera source must use a numeric device index or 'auto', for example 'camera:1'")
         index = int(device)
+        if sys.platform == "win32":
+            return cv2.VideoCapture(index, cv2.CAP_MSMF), f"camera device index {index} (MSMF)"
         return cv2.VideoCapture(index), f"camera device index {index}"
     if backend == "dshow":
-        if device == "auto":
-            index, resolved_source = _resolve_auto_capture_index()
-            return cv2.VideoCapture(index, cv2.CAP_DSHOW), f"dshow auto -> {resolved_source}"
         if not device.isdigit():
             raise RuntimeError(
                 "dshow source must use a numeric device index or 'auto', for example 'dshow:0'. "
@@ -547,15 +544,12 @@ def _open_video_capture(source: str) -> tuple[Any, str]:
     return cv2.VideoCapture(source), source
 
 
-def _resolve_auto_capture_index() -> tuple[int, str]:
+def _resolve_auto_capture_source() -> str:
     devices = list_capture_devices(15)
     selected_source = choose_default_capture_source(devices)
     if not selected_source:
         raise RuntimeError("no capture devices found while resolving an automatic capture source")
-    _, selected_device = _parse_capture_source(selected_source)
-    if not selected_device.isdigit():
-        raise RuntimeError(f"automatic capture source resolved to a non-numeric device: {selected_source}")
-    return int(selected_device), selected_source
+    return selected_source
 
 
 def _parse_capture_source(source: str) -> tuple[str | None, str]:
