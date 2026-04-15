@@ -8,6 +8,7 @@
 
 #include "core/config.h"
 #include "input/input_source.h"
+#include "output/stream_output.h"
 #include "pipeline/processing_pipeline.h"
 #include "vsd_api.h"
 
@@ -24,6 +25,8 @@ public:
     vsd_status_t SetFrameCallback(vsd_frame_callback_t cb, void* user_data);
     vsd_status_t SetEventCallback(vsd_event_callback_t cb, void* user_data);
     vsd_status_t SwitchMode(int mode);
+    vsd_status_t SetOutput(const char* stream_url);
+    vsd_status_t PushFrame(const unsigned char* data, int width, int height, int stride, long long pts);
 
     const std::string& GetConfigPath() const;
     vsd_mode_t GetMode() const;
@@ -47,6 +50,7 @@ private:
     void* event_user_data_;
     std::shared_ptr<input::InputSource> input_source_;
     std::shared_ptr<pipeline::ProcessingPipeline> pipeline_;
+    std::unique_ptr<output::StreamOutput> stream_output_;
     std::thread worker_thread_;
 };
 

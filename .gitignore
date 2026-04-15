@@ -37,6 +37,7 @@ aa.json
 
 # Output
 output/
+!src/output/
 
 # CMake
 CMakeCache.txt

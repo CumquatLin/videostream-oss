@@ -38,11 +38,21 @@ struct ProcessingConfig {
     std::string python_config_path;          // Path to Python JSON config
 };
 
+struct OutputConfig {
+    bool enable_stream = false;
+    std::string stream_url;
+    std::string codec = "libx264";
+    std::string preset = "veryfast";
+    int bitrate = 4000000;
+    int gop = 50;
+};
+
 struct EngineConfig {
     vsd_mode_t mode = VSD_MODE_FAST;
     InputConfig input;
     PipelineConfig pipeline;
     ProcessingConfig processing;
+    OutputConfig output;
 };
 
 vsd_status_t LoadConfigFromFile(const std::string& path, EngineConfig* out_config, std::string* out_error);

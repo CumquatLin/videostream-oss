@@ -29,7 +29,8 @@ typedef enum vsd_status_t {
 
 typedef enum vsd_mode_t {
     VSD_MODE_FAST = 0,
-    VSD_MODE_ENHANCED = 1
+    VSD_MODE_ENHANCED = 1,
+    VSD_MODE_COMBINED = 2
 } vsd_mode_t;
 
 typedef enum vsd_event_code_t {
@@ -67,6 +68,15 @@ VSD_API vsd_status_t vsd_set_frame_callback(vsd_handle_t handle, vsd_frame_callb
 VSD_API vsd_status_t vsd_set_event_callback(vsd_handle_t handle, vsd_event_callback_t cb, void* user_data);
 VSD_API vsd_status_t vsd_switch_mode(vsd_handle_t handle, int mode);
 VSD_API vsd_status_t vsd_get_version(char* buffer, int buffer_len);
+VSD_API vsd_status_t vsd_set_output(vsd_handle_t handle, const char* stream_url);
+VSD_API vsd_status_t vsd_push_frame(
+    vsd_handle_t handle,
+    const unsigned char* data,
+    int width,
+    int height,
+    int stride,
+    long long pts
+);
 
 #ifdef __cplusplus
 }

@@ -172,6 +172,9 @@ InputType ParseInputType(const std::string& value) {
 }
 
 vsd_mode_t ParseMode(const std::string& value) {
+    if (value == "combined") {
+        return VSD_MODE_COMBINED;
+    }
     if (value == "enhanced") {
         return VSD_MODE_ENHANCED;
     }
@@ -231,6 +234,16 @@ vsd_status_t LoadConfigFromFile(const std::string& path, EngineConfig* out_confi
         ExtractBoolValue(processing_object, "emit_debug_events", &config.processing.emit_debug_events);
         ExtractBoolValue(processing_object, "enable_python_bridge", &config.processing.enable_python_bridge);
         ExtractStringValue(processing_object, "python_config_path", &config.processing.python_config_path);
+    }
+
+    std::string output_object;
+    if (ExtractObject(contents, "output", &output_object)) {
+        ExtractBoolValue(output_object, "enable_stream", &config.output.enable_stream);
+        ExtractStringValue(output_object, "stream_url", &config.output.stream_url);
+        ExtractStringValue(output_object, "codec", &config.output.codec);
+        ExtractStringValue(output_object, "preset", &config.output.preset);
+        ExtractIntValue(output_object, "bitrate", &config.output.bitrate);
+        ExtractIntValue(output_object, "gop", &config.output.gop);
     }
 
     if (config.pipeline.queue_size <= 0) {

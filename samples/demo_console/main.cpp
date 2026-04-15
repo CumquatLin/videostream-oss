@@ -82,7 +82,17 @@ int main() {
         return 1;
     }
 
+    // Demo: set stream output (disabled by default, uncomment to test)
+    // if (Check(vsd_set_output(handle, "rtmp://localhost/live/test"), "vsd_set_output") != 0) {
+    //     std::cout << "note: stream output setup skipped (no RTMP server)" << std::endl;
+    // }
+
     std::this_thread::sleep_for(std::chrono::milliseconds(750));
+
+    // Demo: push an external frame for processing
+    // Uncomment to test vsd_push_frame with real pixel data:
+    // std::vector<unsigned char> test_frame(640 * 360 * 3, 128);
+    // vsd_push_frame(handle, test_frame.data(), 640, 360, 640 * 3, 0);
 
     if (Check(vsd_reload_config(handle, config_path.string().c_str()), "vsd_reload_config") != 0) {
         vsd_destroy(handle);

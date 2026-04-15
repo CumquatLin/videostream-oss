@@ -587,6 +587,7 @@ class DesktopApp(QMainWindow):
         # 工作线程状态
         self._event_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._worker: threading.Thread | None = None
+        self._pipeline: VideoPrivacyPipeline | None = None
         self._cancel_event = threading.Event()
         self._preview_pixmap: QPixmap | None = None
         self._capture_device_options: list[tuple[str, str]] = []
@@ -756,12 +757,14 @@ class DesktopApp(QMainWindow):
         mode_row.addWidget(mode_label)
 
         self.mode_rules_rb = QRadioButton("Rules (快速规则)")
+        self.mode_combined_rb = QRadioButton("Combined (规则+LLM)")
         self.mode_llm_rb = QRadioButton("LLM (语义分析)")
         self.mode_rules_rb.setChecked(True)
 
         self._mode_button_group = QButtonGroup(self)
         self._mode_button_group.addButton(self.mode_rules_rb, 0)
-        self._mode_button_group.addButton(self.mode_llm_rb, 1)
+        self._mode_button_group.addButton(self.mode_combined_rb, 1)
+        self._mode_button_group.addButton(self.mode_llm_rb, 2)
 
         # 样式化为卡片
         card_style = (
@@ -771,9 +774,14 @@ class DesktopApp(QMainWindow):
             "QRadioButton:hover {{ border-color: #7c3aed; }}"
         )
         self.mode_rules_rb.setStyleSheet(card_style)
+        self.mode_combined_rb.setStyleSheet(card_style)
         self.mode_llm_rb.setStyleSheet(card_style)
+        self.mode_rules_rb.toggled.connect(self._handle_mode_change)
+        self.mode_combined_rb.toggled.connect(self._handle_mode_change)
+        self.mode_llm_rb.toggled.connect(self._handle_mode_change)
 
         mode_row.addWidget(self.mode_rules_rb)
+        mode_row.addWidget(self.mode_combined_rb)
         mode_row.addWidget(self.mode_llm_rb)
         mode_row.addStretch()
         cl.addLayout(mode_row)
@@ -825,6 +833,17 @@ class DesktopApp(QMainWindow):
         output_row.addWidget(self.output_edit, stretch=1)
         output_row.addWidget(browse_output_btn)
         cl.addLayout(output_row)
+
+        # 推流地址
+        stream_row = QHBoxLayout()
+        stream_row.setSpacing(6)
+        stream_label = QLabel("推流地址:")
+        stream_label.setFixedWidth(70)
+        self.stream_url_edit = QLineEdit()
+        self.stream_url_edit.setPlaceholderText("rtmp://server/live/stream 或 rtsp://...")
+        stream_row.addWidget(stream_label)
+        stream_row.addWidget(self.stream_url_edit, stretch=1)
+        cl.addLayout(stream_row)
 
         # 实时预览开关
         self.live_preview_cb = QCheckBox("实时源优先本地预览（输出可选）")
@@ -886,6 +905,14 @@ class DesktopApp(QMainWindow):
         self.custom_terms_edit.setFixedHeight(72)
         cl.addWidget(self.custom_terms_edit)
 
+        forced_label = QLabel("固定打码区域（每行 x1,y1,x2,y2）:")
+        forced_label.setStyleSheet("font-weight: bold; background: transparent; margin-top: 4px;")
+        cl.addWidget(forced_label)
+        self.forced_regions_edit = QPlainTextEdit()
+        self.forced_regions_edit.setPlaceholderText("例如：\n10,20,160,80\n220,40,360,120")
+        self.forced_regions_edit.setFixedHeight(72)
+        cl.addWidget(self.forced_regions_edit)
+
         # 基础配置文件
         config_row = QHBoxLayout()
         config_row.setSpacing(6)
@@ -923,8 +950,13 @@ class DesktopApp(QMainWindow):
         self.clear_log_button.setFixedWidth(80)
         self.clear_log_button.clicked.connect(self._clear_logs)
 
+        self.reload_config_button = QPushButton("Reload Config")
+        self.reload_config_button.setFixedWidth(110)
+        self.reload_config_button.clicked.connect(self._reload_runtime_config)
+
         btn_layout.addWidget(self.start_button, stretch=1)
         btn_layout.addWidget(self.stop_button, stretch=1)
+        btn_layout.addWidget(self.reload_config_button)
         btn_layout.addWidget(self.clear_log_button)
 
         parent_layout.addLayout(btn_layout)
@@ -1170,6 +1202,7 @@ class DesktopApp(QMainWindow):
         config = load_config(self.config_edit.text())
         config.input.source = self.input_edit.text()
         config.output.target = self.output_edit.text()
+        config.output.stream_url = self.stream_url_edit.text().strip()
 
         if self.live_preview_cb.isChecked() and _is_live_capture_source(config.input.source) and not self.output_edit.text().strip():
             config.output.target = ""
@@ -1179,16 +1212,13 @@ class DesktopApp(QMainWindow):
         config.realtime.output_delay_frames = max(0, int(self.output_delay_spin.value()))
 
         # 识别模式
-        if self.mode_llm_rb.isChecked():
-            config.privacy.mode = "llm"
-        else:
-            config.privacy.mode = "rules"
-        config.llm.enabled = config.privacy.mode == "llm"
+        config.privacy.mode = self._current_mode()
+        config.llm.enabled = config.privacy.mode in {"llm", "combined"}
         config.llm.model = self.llm_model_edit.text().strip() or "qwen3:4b"
         config.llm.endpoint = self.llm_endpoint_edit.text().strip() or "http://127.0.0.1:11434/api/chat"
         config.llm.think = self.llm_think_cb.isChecked()
 
-        if config.privacy.mode == "llm":
+        if config.privacy.mode in {"llm", "combined"}:
             config.llm.allow_promotion_without_rule = False
             config.llm.max_reviews_per_frame = 2
 
@@ -1211,6 +1241,7 @@ class DesktopApp(QMainWindow):
         config.privacy.custom_mask_terms = custom_mask_terms
         config.mask.replacement_text = ""
         config.mask.replacement_text_entities = []
+        config.mask.forced_mask_regions = self._parse_forced_mask_regions()
 
         for entity in enabled_entities:
             config.mask.entity_styles[entity] = "mosaic"
@@ -1224,6 +1255,13 @@ class DesktopApp(QMainWindow):
 
         return config
 
+    def _current_mode(self) -> str:
+        if self.mode_llm_rb.isChecked():
+            return "llm"
+        if self.mode_combined_rb.isChecked():
+            return "combined"
+        return "rules"
+
     def _parse_custom_terms(self) -> list[str]:
         raw = self.custom_terms_edit.toPlainText().strip()
         if not raw:
@@ -1235,6 +1273,54 @@ class DesktopApp(QMainWindow):
                 if term and term not in terms:
                     terms.append(term)
         return terms
+
+    def _parse_forced_mask_regions(self) -> list[list[int]]:
+        raw = self.forced_regions_edit.toPlainText().strip()
+        if not raw:
+            return []
+        regions: list[list[int]] = []
+        for line in raw.splitlines():
+            chunks = [item.strip() for item in line.replace("\uff0c", ",").split(",") if item.strip()]
+            if len(chunks) != 4:
+                continue
+            try:
+                region = [int(value) for value in chunks]
+            except ValueError:
+                continue
+            regions.append(region)
+        return regions
+
+    def _handle_mode_change(self, checked: bool) -> None:
+        if not checked:
+            return
+        self._update_info_mode_label()
+        pipeline = self._pipeline
+        if pipeline is None or self._worker is None or not self._worker.is_alive():
+            return
+        mode = self._current_mode()
+        try:
+            pipeline.switch_mode(mode)
+        except Exception as exc:
+            self._append_log(f"切换模式失败: {exc}")
+            return
+        self._append_log(f"mode switched to {mode}")
+
+    def _reload_runtime_config(self) -> None:
+        config_path = self.config_edit.text().strip()
+        if not config_path:
+            QMessageBox.warning(self, "缺少配置", "请先选择基础配置文件。")
+            return
+        pipeline = self._pipeline
+        if pipeline is None or self._worker is None or not self._worker.is_alive():
+            QMessageBox.information(self, "未运行", "当前没有运行中的任务可热重载。")
+            return
+        try:
+            pipeline.reload_config(config_path)
+        except Exception as exc:
+            self._append_log(f"重新加载配置失败: {exc}")
+            QMessageBox.critical(self, "重新加载配置失败", str(exc))
+            return
+        self._append_log(f"config reloaded from {config_path}")
 
     # -----------------------------------------------------------------------
     # 开始 / 停止处理
@@ -1250,10 +1336,11 @@ class DesktopApp(QMainWindow):
 
         input_source = self.input_edit.text().strip()
         output_target = self.output_edit.text().strip()
-        if not output_target and not (self.live_preview_cb.isChecked() and _is_live_capture_source(input_source)):
+        stream_url = self.stream_url_edit.text().strip()
+        if not output_target and not stream_url and not (self.live_preview_cb.isChecked() and _is_live_capture_source(input_source)):
             QMessageBox.warning(
                 self, "缺少输出",
-                "文件输入请先选择输出视频路径；实时源可以只做本地预览。",
+                "文件输入请先选择输出视频路径或填写推流地址；实时源可以只做本地预览。",
             )
             return
 
@@ -1301,10 +1388,13 @@ class DesktopApp(QMainWindow):
     def _run_pipeline_worker(self) -> None:
         try:
             config = self._build_runtime_config()
-            pipeline = VideoPrivacyPipeline(config)
+            pipeline = VideoPrivacyPipeline(config, config_path=self.config_edit.text().strip() or None)
+            self._pipeline = pipeline
 
             self._sig_log.emit(f"输入: {config.input.source}")
             self._sig_log.emit(f"输出: {config.output.target or '预览模式（不写文件）'}")
+            if config.output.stream_url:
+                self._sig_log.emit(f"推流: {config.output.stream_url}")
             self._sig_log.emit(f"识别模式: {config.privacy.mode}")
 
             if config.llm.enabled:
@@ -1340,6 +1430,8 @@ class DesktopApp(QMainWindow):
             self._event_queue.put(("done", status))
         except Exception as exc:
             self._event_queue.put(("error", str(exc)))
+        finally:
+            self._pipeline = None
 
     # -----------------------------------------------------------------------
     # 事件轮询（主线程安全更新 UI）
@@ -1379,6 +1471,7 @@ class DesktopApp(QMainWindow):
 
     def _on_done_signal(self, status: str) -> None:
         self._status_indicator.stop_blink()
+        self._pipeline = None
         if "完成" in status:
             self._status_indicator.set_status("处理完成", "#3b82f6")
         else:
@@ -1390,6 +1483,7 @@ class DesktopApp(QMainWindow):
 
     def _on_error_signal(self, error_msg: str) -> None:
         self._status_indicator.stop_blink()
+        self._pipeline = None
         self._status_indicator.set_status("处理失败", "#ef4444")
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
@@ -1456,9 +1550,11 @@ class DesktopApp(QMainWindow):
         # 更新底部信息栏
         self._info_source_label.setText(f"输入源: {self.input_edit.text().strip()}")
         output_text = self.output_edit.text().strip() or "预览模式"
+        stream_text = self.stream_url_edit.text().strip()
+        if stream_text:
+            output_text += f" + 推流"
         self._info_output_label.setText(f"输出: {output_text}")
-        mode_text = "LLM" if self.mode_llm_rb.isChecked() else "rules"
-        self._info_mode_label.setText(f"模式: {mode_text}")
+        self._update_info_mode_label()
 
     # -----------------------------------------------------------------------
     # 日志
@@ -1472,6 +1568,10 @@ class DesktopApp(QMainWindow):
 
     def _clear_logs(self) -> None:
         self.log_edit.clear()
+
+    def _update_info_mode_label(self) -> None:
+        if hasattr(self, "_info_mode_label"):
+            self._info_mode_label.setText(f"模式: {self._current_mode()}")
 
 
 # ---------------------------------------------------------------------------

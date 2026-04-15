@@ -8,8 +8,19 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-def build_ffmpeg_command(output_target: str, width: int, height: int, fps: float, codec: str, preset: str, crf: int) -> list[str]:
-    common = [
+def build_ffmpeg_command(
+    output_target: str,
+    width: int,
+    height: int,
+    fps: float,
+    codec: str,
+    preset: str,
+    crf: int,
+    bitrate: str = "",
+    gop: int = 0,
+) -> list[str]:
+    is_stream = output_target.startswith(("rtmp://", "rtsp://"))
+    base = [
         "ffmpeg",
         "-y",
         "-f",
@@ -27,21 +38,39 @@ def build_ffmpeg_command(output_target: str, width: int, height: int, fps: float
         codec,
         "-preset",
         preset,
-        "-crf",
-        str(crf),
     ]
+    if is_stream:
+        base += ["-tune", "zerolatency"]
+        effective_bitrate = bitrate or "4M"
+        base += ["-b:v", effective_bitrate]
+        effective_gop = gop if gop > 0 else max(1, int(fps * 2))
+        base += ["-g", str(effective_gop)]
+    else:
+        base += ["-crf", str(crf)]
+
     if output_target.startswith("rtmp://"):
-        return common + ["-f", "flv", output_target]
+        return base + ["-f", "flv", "-flvflags", "no_duration_filesize", output_target]
     if output_target.startswith("rtsp://"):
-        return common + ["-f", "rtsp", "-rtsp_transport", "tcp", output_target]
-    return common + [output_target]
+        return base + ["-f", "rtsp", "-rtsp_transport", "tcp", output_target]
+    return base + [output_target]
 
 
 class FfmpegRawWriter:
-    def __init__(self, output_target: str, width: int, height: int, fps: float, codec: str, preset: str, crf: int) -> None:
+    def __init__(
+        self,
+        output_target: str,
+        width: int,
+        height: int,
+        fps: float,
+        codec: str,
+        preset: str,
+        crf: int,
+        bitrate: str = "",
+        gop: int = 0,
+    ) -> None:
         if not output_target.startswith(("rtmp://", "rtsp://")):
             Path(output_target).parent.mkdir(parents=True, exist_ok=True)
-        command = build_ffmpeg_command(output_target, width, height, fps, codec, preset, crf)
+        command = build_ffmpeg_command(output_target, width, height, fps, codec, preset, crf, bitrate=bitrate, gop=gop)
         logger.info("ffmpeg command: %s", " ".join(command))
         self._process = subprocess.Popen(
             command,

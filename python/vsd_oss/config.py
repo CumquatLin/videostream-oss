@@ -11,6 +11,8 @@ from .dataclass_compat import dataclass
 @dataclass(slots=True)
 class InputConfig:
     source: str = "samples/input.mp4"
+    reconnect_max_attempts: int = 5
+    reconnect_delay_seconds: float = 2.0
 
 
 @dataclass(slots=True)
@@ -19,6 +21,9 @@ class OutputConfig:
     codec: str = "libx264"
     preset: str = "veryfast"
     crf: int = 23
+    stream_url: str = ""
+    stream_bitrate: str = "4M"
+    stream_gop: int = 50
 
 
 @dataclass(slots=True)
@@ -112,6 +117,7 @@ class LlmConfig:
     cache_size: int = 512
     allow_promotion_without_rule: bool = False
     max_reviews_per_frame: int = 2
+    combined_fast_threshold: float = 0.9
     review_entities: list[str] = field(default_factory=lambda: ["PERSON", "ADDRESS", "CUSTOM_TEXT"])
 
 
@@ -148,6 +154,8 @@ class MaskConfig:
     entity_padding: dict[str, int] = field(default_factory=dict)
     entity_min_widths: dict[str, int] = field(default_factory=dict)
     entity_min_heights: dict[str, int] = field(default_factory=dict)
+    forced_mask_regions: list[list[int]] = field(default_factory=list)
+    forced_mask_style: str = "solid"
 
 
 @dataclass(slots=True)
@@ -161,6 +169,8 @@ class PipelineConfig:
     tracker: TrackerConfig = field(default_factory=TrackerConfig)
     mask: MaskConfig = field(default_factory=MaskConfig)
     debug: bool = False
+    config_watch_enabled: bool = False
+    config_watch_interval_frames: int = 100
 
 
 def _merge_dict(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -187,6 +197,8 @@ def load_config(path: str | Path) -> PipelineConfig:
             "tracker": {},
             "mask": {},
             "debug": False,
+            "config_watch_enabled": False,
+            "config_watch_interval_frames": 100,
         },
         raw,
     )
@@ -200,4 +212,6 @@ def load_config(path: str | Path) -> PipelineConfig:
         tracker=TrackerConfig(**data["tracker"]),
         mask=MaskConfig(**data["mask"]),
         debug=bool(data.get("debug", False)),
+        config_watch_enabled=bool(data.get("config_watch_enabled", False)),
+        config_watch_interval_frames=max(1, int(data.get("config_watch_interval_frames", 100))),
     )

@@ -48,6 +48,15 @@ ADDRESS_CUSTOM_HINTS = (
     "路口",
     "附近",
 )
+COMBINED_REVIEW_ENTITY_CANDIDATES = {"PERSON", "ADDRESS"}
+
+
+def sanitize_text(text: str, entity_type: str, debug: bool = False) -> str:
+    normalized_entity = (entity_type or "TEXT").strip().upper() or "TEXT"
+    if not debug:
+        return f"[{normalized_entity}]"
+    compact = "".join((text or "").split())
+    return f"[{normalized_entity}:{len(compact)}chars]"
 
 
 @dataclass(slots=True)
@@ -95,8 +104,18 @@ class PrivacyClassifier:
         self._config = config
         self._llm_config = llm_config or LlmConfig()
         self._analyzer: Any | None = None
-        self._arbiter = OllamaArbiter(self._llm_config) if self._llm_config.enabled else None
-        if self._config.mode == "llm" and self._arbiter is not None and self._llm_config.warmup:
+        self._arbiter: OllamaArbiter | None = None
+        self._refresh_arbiter()
+
+    def reconfigure(self, config: PrivacyConfig, llm_config: LlmConfig) -> None:
+        self._config = config
+        self._llm_config = llm_config
+        self._refresh_arbiter()
+
+    def _refresh_arbiter(self) -> None:
+        llm_active = self._config.mode in {"llm", "combined"} and self._llm_config.enabled
+        self._arbiter = OllamaArbiter(self._llm_config) if llm_active else None
+        if llm_active and self._arbiter is not None and self._llm_config.warmup:
             self._arbiter.warmup()
 
     def _ensure_presidio(self) -> Any | None:
@@ -170,12 +189,15 @@ class PrivacyClassifier:
         base_match: TextMatch | None,
         llm_reviews_used: int,
     ) -> tuple[TextMatch | None, int]:
-        if self._config.mode != "llm" or self._arbiter is None:
+        if self._config.mode not in {"llm", "combined"} or self._arbiter is None:
             return base_match, llm_reviews_used
 
         deterministic_entities = {"PHONE_NUMBER", "ID_CARD", "CUSTOM_ID"}
         if base_match is not None and base_match.entity_type in deterministic_entities:
             return base_match, llm_reviews_used
+
+        if self._config.mode == "combined":
+            return self._apply_combined_mode_decision(region, index, regions, base_match, llm_reviews_used)
 
         candidate_entity = base_match.entity_type if base_match is not None else None
         review_entities = set(self._llm_config.review_entities)
@@ -208,6 +230,55 @@ class PrivacyClassifier:
                 entity_type=decision.entity_type,
                 score=max(base_match.score if base_match is not None else 0.0, decision.confidence or 0.0),
                 reason=f"llm:{decision.reason}",
+            ),
+            llm_reviews_used,
+        )
+
+    def _apply_combined_mode_decision(
+        self,
+        region: TextRegion,
+        index: int,
+        regions: list[TextRegion],
+        base_match: TextMatch | None,
+        llm_reviews_used: int,
+    ) -> tuple[TextMatch | None, int]:
+        review_entities = set(self._llm_config.review_entities)
+        threshold = float(self._llm_config.combined_fast_threshold)
+        candidate_entity = base_match.entity_type if base_match is not None else None
+
+        if base_match is None:
+            if not (review_entities & COMBINED_REVIEW_ENTITY_CANDIDATES):
+                return None, llm_reviews_used
+        else:
+            if candidate_entity not in review_entities:
+                return base_match, llm_reviews_used
+            if candidate_entity not in COMBINED_REVIEW_ENTITY_CANDIDATES:
+                return base_match, llm_reviews_used
+            if base_match.score >= threshold:
+                return base_match, llm_reviews_used
+
+        if llm_reviews_used >= max(0, self._llm_config.max_reviews_per_frame):
+            return base_match, llm_reviews_used
+
+        context_texts = self._build_context_texts(index, regions)
+        decision = self._arbiter.review_text(
+            text=region.text,
+            candidate_entity=candidate_entity,
+            context_texts=context_texts,
+            custom_mask_terms=self._config.custom_mask_terms,
+        )
+        llm_reviews_used += 1
+        if decision is None:
+            return base_match, llm_reviews_used
+        if not decision.mask or not decision.entity_type:
+            return None, llm_reviews_used
+        if decision.entity_type not in self._config.enabled_entities:
+            return None, llm_reviews_used
+        return (
+            TextMatch(
+                entity_type=decision.entity_type,
+                score=max(base_match.score if base_match is not None else 0.0, decision.confidence or 0.0),
+                reason=f"combined:{decision.reason}",
             ),
             llm_reviews_used,
         )

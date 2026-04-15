@@ -93,16 +93,16 @@ bool PythonBridgeProcessor::Process(const EngineConfig&, input::FrameData* frame
         py::object ocr_results = impl_->ocr_engine.attr("recognize")(np_frame);
 
         // Step 2: PII classification
-        py::object classified = impl_->classifier.attr("classify_regions")(ocr_results, frame->frame_index);
+        py::object classified = impl_->classifier.attr("classify_regions")(ocr_results);
 
         // Step 3: Tracking update
         py::object tracked = impl_->tracker.attr("update")(classified);
 
         // Step 4: Mask rendering (in-place on np_frame)
-        impl_->renderer.attr("apply")(np_frame, tracked);
+        py::object rendered = impl_->renderer.attr("apply")(np_frame, tracked);
 
         // Copy modified pixel data back to FrameData
-        auto buf = np_frame.request();
+        auto buf = rendered.cast<py::array>().request();
         auto* ptr = static_cast<unsigned char*>(buf.ptr);
         std::copy(ptr, ptr + frame->pixels.size(), frame->pixels.begin());
 

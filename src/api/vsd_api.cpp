@@ -102,3 +102,26 @@ vsd_status_t vsd_get_version(char* buffer, int buffer_len) {
     std::memcpy(buffer, kVersion, static_cast<std::size_t>(required));
     return VSD_OK;
 }
+
+vsd_status_t vsd_set_output(vsd_handle_t handle, const char* stream_url) {
+    if (handle == nullptr) {
+        return VSD_ERR_INVALID_ARG;
+    }
+
+    return ToSession(handle)->SetOutput(stream_url);
+}
+
+vsd_status_t vsd_push_frame(
+    vsd_handle_t handle,
+    const unsigned char* data,
+    int width,
+    int height,
+    int stride,
+    long long pts
+) {
+    if (handle == nullptr) {
+        return VSD_ERR_INVALID_ARG;
+    }
+
+    return ToSession(handle)->PushFrame(data, width, height, stride, pts);
+}

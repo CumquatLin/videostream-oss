@@ -131,6 +131,21 @@ class PiiRuleTests(unittest.TestCase):
 
         mock_arbiter.review_text.assert_called_once()
 
+    @mock.patch("python.vsd_oss.pii.OllamaArbiter")
+    def test_combined_mode_preserves_rule_result_when_llm_returns_none(self, mock_arbiter_cls) -> None:
+        mock_arbiter = mock_arbiter_cls.return_value
+        mock_arbiter.review_text.return_value = None
+        classifier = PrivacyClassifier(
+            PrivacyConfig(mode="combined", enable_presidio=False, enabled_entities=["ADDRESS"]),
+            LlmConfig(enabled=True, review_entities=["ADDRESS"]),
+        )
+
+        detections = classifier.classify_regions([TextRegion(text="附近地图", score=0.95, bbox=(0, 0, 20, 10))])
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0].entity_type, "ADDRESS")
+        mock_arbiter.review_text.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

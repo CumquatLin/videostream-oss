@@ -3,31 +3,61 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 import math
+from pathlib import Path
 import queue
 import sys
 import threading
 import time
 from typing import Any
 
-from .config import PipelineConfig
+from .config import PipelineConfig, load_config
 from .capture_devices import choose_default_capture_source, list_capture_devices
 from .ffmpeg_io import FfmpegRawWriter
 from .masking import MaskRenderer
 from .models import BBox, Detection, FramePacket, FrameStats, OcrResult, OcrTask
 from .ocr_engine import PaddleOcrEngine
-from .pii import PrivacyClassifier
+from .pii import PrivacyClassifier, sanitize_text
 from .tracking import TrackingManager
 
 _STOP = object()
 
 
 class VideoPrivacyPipeline:
-    def __init__(self, config: PipelineConfig) -> None:
+    def __init__(self, config: PipelineConfig, config_path: str | None = None) -> None:
+        self._state_lock = threading.Lock()
+        config.llm.enabled = config.privacy.mode in {"llm", "combined"}
         self._config = config
+        self._config_path = str(config_path) if config_path else None
+        self._config_mtime = _get_config_mtime(self._config_path)
         self._ocr = PaddleOcrEngine(config.ocr)
         self._classifier = PrivacyClassifier(config.privacy, config.llm)
         self._tracker = TrackingManager(config.tracker)
         self._renderer = MaskRenderer(config.mask)
+
+    def switch_mode(self, new_mode: str) -> None:
+        normalized_mode = (new_mode or "").strip().lower()
+        if normalized_mode not in {"rules", "llm", "combined"}:
+            raise ValueError(f"unsupported privacy mode: {new_mode}")
+        with self._state_lock:
+            self._config.privacy.mode = normalized_mode
+            self._config.llm.enabled = normalized_mode in {"llm", "combined"}
+            self._classifier.reconfigure(self._config.privacy, self._config.llm)
+
+    def reload_config(self, config_path: str) -> None:
+        new_config = load_config(config_path)
+        with self._state_lock:
+            ocr_changed = self._config.ocr != new_config.ocr
+            new_config.llm.enabled = new_config.privacy.mode in {"llm", "combined"}
+            self._config = new_config
+            self._config_path = config_path
+            self._config_mtime = _get_config_mtime(config_path)
+            if ocr_changed:
+                self._ocr = PaddleOcrEngine(new_config.ocr)
+            else:
+                self._ocr._config = new_config.ocr
+            self._classifier.reconfigure(new_config.privacy, new_config.llm)
+            self._tracker._config = new_config.tracker
+            self._renderer._config = new_config.mask
 
     def run(
         self,
@@ -55,7 +85,9 @@ class VideoPrivacyPipeline:
         height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
         fps = float(capture.get(cv2.CAP_PROP_FPS) or 25.0)
         should_write_output = bool(self._config.output.target.strip())
+        should_stream = bool(self._config.output.stream_url.strip())
         writer = None
+        stream_writer = None
         if should_write_output:
             writer = FfmpegRawWriter(
                 output_target=self._config.output.target,
@@ -66,12 +98,24 @@ class VideoPrivacyPipeline:
                 preset=self._config.output.preset,
                 crf=self._config.output.crf,
             )
+        if should_stream:
+            stream_writer = FfmpegRawWriter(
+                output_target=self._config.output.stream_url,
+                width=width,
+                height=height,
+                fps=fps if fps > 0 else 25.0,
+                codec=self._config.output.codec,
+                preset=self._config.output.preset,
+                crf=self._config.output.crf,
+                bitrate=self._config.output.stream_bitrate,
+                gop=self._config.output.stream_gop,
+            )
 
         capture_queue: queue.Queue[Any] = queue.Queue(maxsize=max(1, self._config.realtime.capture_queue_size))
         ocr_queue: queue.Queue[Any] = queue.Queue(maxsize=max(1, self._config.realtime.ocr_queue_size))
         ocr_result_queue: queue.Queue[Any] = queue.Queue(maxsize=max(1, self._config.realtime.ocr_result_queue_size))
         output_queue: queue.Queue[Any] | None = (
-            queue.Queue(maxsize=max(1, self._config.realtime.output_queue_size)) if should_write_output else None
+            queue.Queue(maxsize=max(1, self._config.realtime.output_queue_size)) if (should_write_output or should_stream) else None
         )
 
         stop_event = threading.Event()
@@ -105,6 +149,7 @@ class VideoPrivacyPipeline:
                 _offer_sentinel(output_queue)
 
         def capture_worker() -> None:
+            nonlocal capture
             try:
                 frame_index = 0
                 while not stop_event.is_set() and not is_cancelled():
@@ -117,7 +162,14 @@ class VideoPrivacyPipeline:
                             time.sleep(delay)
                     ok, frame = capture.read()
                     if not ok:
+                        reconnected_capture = self._reconnect_rtsp_capture(capture, emit_log)
+                        if reconnected_capture is None:
+                            break
+                        capture = reconnected_capture
+                        ok, frame = capture.read()
+                    if not ok:
                         break
+                    self._maybe_reload_watched_config(frame_index, emit_log)
                     packet = FramePacket(frame_index=frame_index, frame=frame, captured_at=time.perf_counter())
                     if self._config.realtime.enabled:
                         dropped = _put_latest(capture_queue, packet)
@@ -139,8 +191,11 @@ class VideoPrivacyPipeline:
                     if task is _STOP:
                         break
                     started = time.perf_counter()
-                    regions = self._ocr.recognize(task.frame, roi_bboxes=task.roi_bboxes if task.ocr_mode == "roi" else None)
-                    detections = self._classifier.classify_regions(regions)
+                    with self._state_lock:
+                        ocr_engine = self._ocr
+                        classifier = self._classifier
+                    regions = ocr_engine.recognize(task.frame, roi_bboxes=task.roi_bboxes if task.ocr_mode == "roi" else None)
+                    detections = classifier.classify_regions(regions)
                     elapsed_ms = (time.perf_counter() - started) * 1000.0
                     result = OcrResult(
                         frame_index=task.frame_index,
@@ -286,10 +341,15 @@ class VideoPrivacyPipeline:
                     item = output_queue.get()
                     if item is _STOP:
                         break
-                    if writer is None:
-                        continue
                     _, frame, _ = item
-                    writer.write(frame.tobytes())
+                    frame_bytes = frame.tobytes()
+                    if writer is not None:
+                        writer.write(frame_bytes)
+                    if stream_writer is not None:
+                        try:
+                            stream_writer.write(frame_bytes)
+                        except RuntimeError:
+                            pass
             except BaseException as exc:
                 record_error(exc)
 
@@ -298,7 +358,7 @@ class VideoPrivacyPipeline:
             threading.Thread(target=ocr_worker, name="ocr-worker", daemon=True),
             threading.Thread(target=render_worker, name="render-worker", daemon=True),
         ]
-        if should_write_output:
+        if should_write_output or should_stream:
             threads.append(threading.Thread(target=output_worker, name="output-worker", daemon=True))
 
         try:
@@ -313,6 +373,41 @@ class VideoPrivacyPipeline:
             capture.release()
             if writer is not None:
                 writer.close()
+            if stream_writer is not None:
+                stream_writer.close()
+
+    def _maybe_reload_watched_config(self, frame_index: int, emit_log: Callable[[str], None]) -> None:
+        with self._state_lock:
+            config_path = self._config_path
+            watch_enabled = self._config.config_watch_enabled
+            interval = max(1, self._config.config_watch_interval_frames)
+        if not config_path or not watch_enabled or frame_index <= 0 or frame_index % interval != 0:
+            return
+        latest_mtime = _get_config_mtime(config_path)
+        if latest_mtime is None or self._config_mtime is None or latest_mtime <= self._config_mtime:
+            return
+        self.reload_config(config_path)
+        emit_log(f"config reloaded from {config_path}")
+
+    def _reconnect_rtsp_capture(self, capture: Any, emit_log: Callable[[str], None]) -> Any | None:
+        with self._state_lock:
+            source = self._config.input.source
+            max_attempts = max(0, self._config.input.reconnect_max_attempts)
+            delay_seconds = max(0.0, self._config.input.reconnect_delay_seconds)
+        if not source.lower().startswith("rtsp://"):
+            return None
+        capture.release()
+        for attempt in range(1, max_attempts + 1):
+            emit_log(f"rtsp reconnect attempt {attempt}/{max_attempts}")
+            if delay_seconds > 0:
+                time.sleep(delay_seconds)
+            reopened, _ = _open_video_capture(source)
+            if reopened.isOpened():
+                emit_log("rtsp reconnect succeeded")
+                return reopened
+            reopened.release()
+        emit_log("rtsp reconnect exhausted")
+        return None
 
     def _drain_ocr_results(
         self,
@@ -358,13 +453,16 @@ class VideoPrivacyPipeline:
         detection_history: list[tuple[int, list[Detection], OcrResult]],
     ) -> tuple[list[Detection], OcrResult | None, int, int]:
         latest_result = item
-        current_tracks = self._tracker.update(item.detections)
+        with self._state_lock:
+            tracker = self._tracker
+            full_frame_interval = self._config.ocr.full_frame_interval
+        current_tracks = tracker.update(item.detections)
         detection_history.append((item.frame_index, _clone_detections(current_tracks), item))
         if len(detection_history) > 256:
             del detection_history[:-128]
         next_ocr_frame = max(next_ocr_frame, item.frame_index + self._recommend_process_interval(fps, process_every, item.ocr_elapsed_ms))
         if item.ocr_mode == "full":
-            next_full_frame_index = max(next_full_frame_index, item.frame_index + (process_every * self._config.ocr.full_frame_interval))
+            next_full_frame_index = max(next_full_frame_index, item.frame_index + (process_every * full_frame_interval))
         return current_tracks, latest_result, next_ocr_frame, next_full_frame_index
 
     def _emit_ready_packets(
@@ -386,7 +484,12 @@ class VideoPrivacyPipeline:
         while pending_packets and (force_flush or len(pending_packets) > delay_frames):
             packet = pending_packets.popleft()
             detections, matched_result = _select_render_state(packet.frame_index, detection_history)
-            masked = self._renderer.apply(packet.frame, detections)
+            with self._state_lock:
+                renderer = self._renderer
+                debug_enabled = self._config.debug
+                realtime_enabled = self._config.realtime.enabled
+                ocr_engine = self._ocr
+            masked = renderer.apply(packet.frame, detections)
             with counter_lock:
                 total_frame_drops = counters["capture_drops"] + counters["lag_drops"] + counters["output_drops"]
             lag_ms = max(0.0, (time.perf_counter() - pipeline_started - (packet.frame_index / fps)) * 1000.0) if fps > 0 else 0.0
@@ -398,10 +501,11 @@ class VideoPrivacyPipeline:
                 dropped_frame_count=total_frame_drops,
                 ocr_mode=matched_result.ocr_mode if matched_result is not None else "skip",
                 lag_ms=lag_ms,
-                ocr_device=self._ocr.resolved_device,
+                ocr_device=ocr_engine.resolved_device,
+                detections=_clone_detections(detections),
             )
             if output_queue is not None:
-                if self._config.realtime.enabled:
+                if realtime_enabled:
                     dropped = _put_latest(output_queue, (packet.frame_index, masked, stats))
                     if dropped:
                         with counter_lock:
@@ -413,11 +517,13 @@ class VideoPrivacyPipeline:
                 on_preview(masked.copy(), stats)
             if on_frame is not None:
                 on_frame(stats)
-            if self._config.debug:
+            if debug_enabled:
+                detection_summary = ",".join(sanitize_text(item.text, item.entity_type, debug=True) for item in detections[:3])
                 emit_log(
                     f"debug frame={packet.frame_index} ocr_scheduled={stats.ocr_mode} "
                     f"tracked={len(detections)} lag_ms={lag_ms:.1f} "
-                    f"dropped_total={total_frame_drops} device={self._ocr.resolved_device}"
+                    f"dropped_total={total_frame_drops} device={ocr_engine.resolved_device} "
+                    f"detections={detection_summary or 'none'}"
                 )
 
     def _build_roi_bboxes(self, frame: Any, tracked: list[Detection]) -> list[BBox]:
@@ -508,6 +614,15 @@ def _offer_sentinel(target_queue: queue.Queue[Any]) -> None:
         target_queue.put_nowait(_STOP)
     except queue.Full:
         pass
+
+
+def _get_config_mtime(config_path: str | None) -> float | None:
+    if not config_path:
+        return None
+    try:
+        return Path(config_path).stat().st_mtime
+    except OSError:
+        return None
 
 
 def _open_video_capture(source: str) -> tuple[Any, str]:

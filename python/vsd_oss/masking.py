@@ -58,6 +58,17 @@ class MaskRenderer:
             if self._should_use_replacement_text(detection.entity_type):
                 style = "text"
             self._apply_style(masked, bbox, style)
+        forced_style = self._config.forced_mask_style or self._config.default_style
+        for region in self._config.forced_mask_regions:
+            if len(region) != 4:
+                continue
+            bbox = (
+                max(0, min(width, int(region[0]))),
+                max(0, min(height, int(region[1]))),
+                max(0, min(width, int(region[2]))),
+                max(0, min(height, int(region[3]))),
+            )
+            self._apply_style(masked, bbox, forced_style)
         return masked
 
     def _resolve_min_size(self, detection: Detection) -> tuple[int, int]:

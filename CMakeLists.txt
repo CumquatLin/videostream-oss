@@ -17,6 +17,7 @@ add_library(vsd_demo SHARED
     src/core/session.cpp
     src/input/input_source.cpp
     src/pipeline/processing_pipeline.cpp
+    src/output/stream_output.cpp
 )
 
 target_include_directories(vsd_demo

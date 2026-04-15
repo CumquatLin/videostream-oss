@@ -75,6 +75,40 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertEqual(config.mask.replacement_text_entities, ["ADDRESS"])
         self.assertEqual(config.privacy.custom_mask_terms, ["新增", "内部稿"])
 
+    def test_load_config_reads_hardening_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "config.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "input": {
+                            "reconnect_max_attempts": 7,
+                            "reconnect_delay_seconds": 1.5,
+                        },
+                        "llm": {
+                            "combined_fast_threshold": 0.92,
+                        },
+                        "mask": {
+                            "forced_mask_regions": [[1, 2, 30, 40], [10, 20, 50, 60]],
+                            "forced_mask_style": "blur",
+                        },
+                        "config_watch_enabled": True,
+                        "config_watch_interval_frames": 17,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            config = load_config(path)
+
+        self.assertEqual(config.input.reconnect_max_attempts, 7)
+        self.assertEqual(config.input.reconnect_delay_seconds, 1.5)
+        self.assertEqual(config.llm.combined_fast_threshold, 0.92)
+        self.assertEqual(config.mask.forced_mask_regions, [[1, 2, 30, 40], [10, 20, 50, 60]])
+        self.assertEqual(config.mask.forced_mask_style, "blur")
+        self.assertTrue(config.config_watch_enabled)
+        self.assertEqual(config.config_watch_interval_frames, 17)
+
 
 if __name__ == "__main__":
     unittest.main()

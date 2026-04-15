@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--verbose", action="store_true", help="Print per-frame statistics.")
     parser.add_argument("--preview", action="store_true", help="Force local preview window output.")
     parser.add_argument("--no-preview", action="store_true", help="Disable local preview window output.")
-    parser.add_argument("--mode", choices=["rules", "llm"], help="Privacy classification mode.")
+    parser.add_argument("--mode", choices=["rules", "combined", "llm"], help="Privacy classification mode.")
     parser.add_argument("--llm-model", help="Override the Ollama/LLM model name, for example qwen3:4b.")
     parser.add_argument("--llm-endpoint", help="Override the Ollama chat endpoint.")
     parser.add_argument("--llm-think", action="store_true", help="Enable LLM thinking mode. Slower, usually not recommended for realtime.")
@@ -53,7 +53,7 @@ def main() -> int:
         config.privacy.enable_presidio = False
     if args.mode:
         config.privacy.mode = args.mode
-        config.llm.enabled = args.mode == "llm"
+        config.llm.enabled = args.mode in {"llm", "combined"}
     if args.llm_model:
         config.llm.model = args.llm_model
     if args.llm_endpoint:
@@ -71,7 +71,7 @@ def main() -> int:
         # Live source with no output configured: preview-only by default
         pass  # config.output.target is already empty
 
-    pipeline = VideoPrivacyPipeline(config)
+    pipeline = VideoPrivacyPipeline(config, config_path=args.config)
     cancel_event = threading.Event()
 
     # --- Thread-safe preview: render_worker -> queue -> main thread cv2.imshow ---

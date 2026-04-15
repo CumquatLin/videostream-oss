@@ -17,6 +17,7 @@ Session::Session(std::string config_path)
       event_user_data_(nullptr),
       input_source_(nullptr),
       pipeline_(nullptr),
+      stream_output_(nullptr),
       worker_thread_() {}
 
 Session::~Session() {
@@ -71,6 +72,25 @@ vsd_status_t Session::Start() {
         pipeline_ = pipeline;
         stop_requested_ = false;
         started_ = true;
+
+        if (config.output.enable_stream && !config.output.stream_url.empty()) {
+            stream_output_ = std::make_unique<output::StreamOutput>();
+            output::StreamOutput::Config stream_config;
+            stream_config.url = config.output.stream_url;
+            stream_config.codec = config.output.codec;
+            stream_config.preset = config.output.preset;
+            stream_config.bitrate = config.output.bitrate;
+            stream_config.gop = config.output.gop;
+            stream_config.width = config.pipeline.width;
+            stream_config.height = config.pipeline.height;
+            stream_config.fps = 1000.0 / std::max(1, config.pipeline.frame_interval_ms);
+            std::string stream_error;
+            if (!stream_output_->Open(stream_config, &stream_error)) {
+                EmitEvent(VSD_EVENT_ERROR, "stream output open failed: " + stream_error);
+                stream_output_.reset();
+            }
+        }
+
         worker_thread_ = std::thread(&Session::WorkerMain, this);
     }
 
@@ -176,7 +196,7 @@ vsd_status_t Session::SetEventCallback(vsd_event_callback_t cb, void* user_data)
 }
 
 vsd_status_t Session::SwitchMode(int mode) {
-    if (mode != VSD_MODE_FAST && mode != VSD_MODE_ENHANCED) {
+    if (mode != VSD_MODE_FAST && mode != VSD_MODE_ENHANCED && mode != VSD_MODE_COMBINED) {
         return VSD_ERR_INVALID_ARG;
     }
 
@@ -186,7 +206,96 @@ vsd_status_t Session::SwitchMode(int mode) {
         config_.mode = mode_;
     }
 
-    EmitEvent(VSD_EVENT_MODE_CHANGED, mode == VSD_MODE_FAST ? "mode switched to fast" : "mode switched to enhanced");
+    const char* mode_message = "mode switched to fast";
+    if (mode == VSD_MODE_ENHANCED) {
+        mode_message = "mode switched to enhanced";
+    } else if (mode == VSD_MODE_COMBINED) {
+        mode_message = "mode switched to combined";
+    }
+    EmitEvent(VSD_EVENT_MODE_CHANGED, mode_message);
+    return VSD_OK;
+}
+
+vsd_status_t Session::SetOutput(const char* stream_url) {
+    if (stream_url == nullptr) {
+        return VSD_ERR_INVALID_ARG;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    if (stream_output_ && stream_output_->IsOpen()) {
+        stream_output_->Close();
+    }
+
+    std::string url(stream_url);
+    if (url.empty()) {
+        stream_output_.reset();
+        config_.output.enable_stream = false;
+        config_.output.stream_url.clear();
+        EmitEvent(VSD_EVENT_CONFIG_RELOADED, "stream output disabled");
+        return VSD_OK;
+    }
+
+    stream_output_ = std::make_unique<output::StreamOutput>();
+    output::StreamOutput::Config stream_config;
+    stream_config.url = url;
+    stream_config.codec = config_.output.codec;
+    stream_config.preset = config_.output.preset;
+    stream_config.bitrate = config_.output.bitrate;
+    stream_config.gop = config_.output.gop;
+    stream_config.width = config_.pipeline.width;
+    stream_config.height = config_.pipeline.height;
+    stream_config.fps = 1000.0 / std::max(1, config_.pipeline.frame_interval_ms);
+
+    std::string error;
+    if (!stream_output_->Open(stream_config, &error)) {
+        EmitEvent(VSD_EVENT_ERROR, "stream output open failed: " + error);
+        stream_output_.reset();
+        return VSD_ERR_RUNTIME;
+    }
+
+    config_.output.enable_stream = true;
+    config_.output.stream_url = url;
+    EmitEvent(VSD_EVENT_CONFIG_RELOADED, "stream output set to " + url);
+    return VSD_OK;
+}
+
+vsd_status_t Session::PushFrame(const unsigned char* data, int width, int height, int stride, long long pts) {
+    if (data == nullptr || width <= 0 || height <= 0) {
+        return VSD_ERR_INVALID_ARG;
+    }
+
+    std::shared_ptr<pipeline::ProcessingPipeline> pipeline;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pipeline = pipeline_;
+    }
+
+    if (pipeline == nullptr) {
+        return VSD_ERR_NOT_READY;
+    }
+
+    const int effective_stride = stride > 0 ? stride : width * 3;
+    input::FrameData frame;
+    frame.width = width;
+    frame.height = height;
+    frame.stride = effective_stride;
+    frame.pts = pts;
+    frame.pixels.assign(data, data + static_cast<std::size_t>(effective_stride) * static_cast<std::size_t>(height));
+
+    if (!pipeline->ProcessFrame(&frame, nullptr)) {
+        return VSD_ERR_RUNTIME;
+    }
+
+    EmitFrame(frame);
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stream_output_ != nullptr && stream_output_->IsOpen() && !frame.pixels.empty()) {
+            stream_output_->Write(frame.pixels.data(), frame.width, frame.height, frame.stride, frame.pts);
+        }
+    }
+
     return VSD_OK;
 }
 
@@ -236,6 +345,15 @@ void Session::WorkerMain() {
 
         EmitFrame(frame);
 
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stream_output_ != nullptr && stream_output_->IsOpen() && !frame.pixels.empty()) {
+                if (!stream_output_->Write(frame.pixels.data(), frame.width, frame.height, frame.stride, frame.pts)) {
+                    EmitEvent(VSD_EVENT_ERROR, "stream write failed: " + stream_output_->LastError());
+                }
+            }
+        }
+
         const int pacing_ms =
             (config.input.use_source_timing && frame.duration_ms > 0) ? frame.duration_ms : config.pipeline.frame_interval_ms;
         next_tick += std::chrono::milliseconds(std::max(1, pacing_ms));
@@ -274,6 +392,10 @@ void Session::EmitFrame(const input::FrameData& frame) const {
 void Session::CloseUnlocked() {
     input_source_.reset();
     pipeline_.reset();
+    if (stream_output_) {
+        stream_output_->Close();
+        stream_output_.reset();
+    }
 }
 
 }  // namespace vsd

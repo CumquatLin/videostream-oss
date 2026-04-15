@@ -66,6 +66,23 @@ class MaskingTests(unittest.TestCase):
         )
         self.assertTrue((masked[12:30, 35:71] == 0).any())
 
+    def test_forced_mask_regions_render_even_without_detections(self) -> None:
+        if np is None:
+            self.skipTest("numpy is not available in the current environment")
+        frame = np.full((40, 60, 3), 255, dtype=np.uint8)
+        renderer = MaskRenderer(
+            MaskConfig(
+                default_style="mosaic",
+                forced_mask_regions=[[5, 5, 20, 20], [30, 10, 45, 25]],
+                forced_mask_style="solid",
+            )
+        )
+
+        masked = renderer.apply(frame, [])
+
+        self.assertTrue((masked[6:19, 6:19] == 0).all())
+        self.assertTrue((masked[11:24, 31:44] == 0).all())
+
 
 if __name__ == "__main__":
     unittest.main()

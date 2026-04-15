@@ -35,6 +35,7 @@ class FrameStats:
     ocr_mode: str = "skip"
     lag_ms: float = 0.0
     ocr_device: str = "cpu"
+    detections: list["Detection"] = field(default_factory=list)
 
 
 @dataclass(slots=True)

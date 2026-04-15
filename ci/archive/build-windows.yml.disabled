@@ -6,11 +6,11 @@ on:
       include_dll:
         description: "是否编译 C++ DLL"
         required: false
-        default: "false"
+        default: "true"
         type: choice
         options:
-          - "false"
           - "true"
+          - "false"
   push:
     branches: [main, master]   # 推送到 main/master 自动触发
     paths-ignore:
@@ -27,16 +27,33 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ---------- 2. 配置 Python ----------
+      # ---------- 2. 配置 Python（带 pip 缓存） ----------
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: requirements-oss.txt
 
-      # ---------- 3. 安装 FFmpeg ----------
+      # ---------- 3. FFmpeg 缓存 + 安装 ----------
+      - name: Cache FFmpeg
+        uses: actions/cache@v4
+        id: ffmpeg-cache
+        with:
+          path: C:\ProgramData\chocolatey\lib\ffmpeg
+          key: ffmpeg-choco-v2
+
       - name: Install FFmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: choco install ffmpeg -y --no-progress
+
+      - name: Add FFmpeg to PATH
+        shell: bash
         run: |
-          choco install ffmpeg -y --no-progress
+          FFMPEG_DIR=$(find /c/ProgramData/chocolatey/lib/ffmpeg -name "ffmpeg.exe" -printf '%h\n' 2>/dev/null | head -1)
+          if [ -n "$FFMPEG_DIR" ]; then
+            echo "$FFMPEG_DIR" >> "$GITHUB_PATH"
+          fi
 
       # ---------- 4. 安装 Python 依赖 ----------
       - name: Install Python dependencies
@@ -45,8 +62,20 @@ jobs:
           pip install -r requirements-oss.txt
           pip install pyinstaller
 
-      # ---------- 5. 下载 OCR 模型 ----------
+      # ---------- 5. OCR 模型缓存 + 下载 ----------
+      - name: Cache OCR models
+        uses: actions/cache@v4
+        id: model-cache
+        with:
+          path: |
+            ~/.paddleocr
+            .model-cache
+          key: ocr-models-${{ hashFiles('config/open_source_pipeline.json') }}
+          restore-keys: |
+            ocr-models-
+
       - name: Download PaddleOCR models
+        if: steps.model-cache.outputs.cache-hit != 'true'
         run: |
           python -c "
           import sys
@@ -60,6 +89,7 @@ jobs:
           "
 
       - name: Download CnOCR models
+        if: steps.model-cache.outputs.cache-hit != 'true'
         run: |
           python -c "
           import cnocr
@@ -68,9 +98,9 @@ jobs:
           "
         continue-on-error: true
 
-      # ---------- 6. 编译 C++ DLL（可选） ----------
+      # ---------- 6. 编译 C++ DLL（默认开启） ----------
       - name: Compile C++ DLL
-        if: ${{ github.event.inputs.include_dll == 'true' }}
+        if: ${{ github.event.inputs.include_dll != 'false' }}
         run: |
           pip install pybind11
           cmake -B build_dll -DVSD_ENABLE_PYTHON_BRIDGE=ON -DVSD_ENABLE_FFMPEG=OFF
@@ -99,6 +129,13 @@ jobs:
           cp -r docs "$DELIVER_DIR/docs"
           cp -r samples "$DELIVER_DIR/samples" 2>/dev/null || mkdir -p "$DELIVER_DIR/samples"
 
+          # 复制 FFmpeg 到交付包（运行时推流需要）
+          FFMPEG_BIN=$(which ffmpeg 2>/dev/null || find /c/ProgramData/chocolatey -name "ffmpeg.exe" 2>/dev/null | head -1)
+          if [ -n "$FFMPEG_BIN" ] && [ -f "$FFMPEG_BIN" ]; then
+            cp "$FFMPEG_BIN" "$DELIVER_DIR/"
+            echo "Bundled ffmpeg.exe into delivery package"
+          fi
+
           # 复制 C++ DLL（如果编译成功）
           if [ -f "dll/vsd_demo.dll" ]; then
             mkdir -p "$DELIVER_DIR/dll"
@@ -123,13 +160,15 @@ jobs:
         with:
           name: VSD-Windows-Demo
           path: VSD视频隐私遮盖系统_Demo.zip
-          retention-days: 7
+          retention-days: 14
 
       # ---------- 10. 输出构建信息 ----------
       - name: Build summary
+        shell: bash
         run: |
           echo "========================================="
           echo "  构建完成！"
           echo "  产物: VSD视频隐私遮盖系统_Demo.zip"
           echo "  下载: GitHub Actions -> Artifacts"
+          echo "  保留天数: 14"
           echo "========================================="
