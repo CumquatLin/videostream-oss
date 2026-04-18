@@ -71,8 +71,10 @@ hiddenimports = [
 for package_name in ("paddleocr", "paddle", "paddlenlp", "cnocr", "cnstd"):
     package_datas, package_binaries, package_hiddenimports = _collect_optional(package_name)
     datas.extend(package_datas)
-    binaries.extend(package_binaries)
-    hiddenimports.extend(package_hiddenimports)
+    # Filter out torch binaries
+    binaries.extend([(src, dst) for src, dst in package_binaries if 'torch' not in src.lower()])
+    # Filter out torch hidden imports
+    hiddenimports.extend([imp for imp in package_hiddenimports if not imp.startswith('torch')])
 
 hiddenimports = sorted(set(hiddenimports))
 
