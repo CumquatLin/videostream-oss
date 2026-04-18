@@ -94,8 +94,8 @@ class PaddleOcrEngine:
             rec_model_name=self._config.cnocr_rec_model_name,
             det_model_name=self._config.cnocr_det_model_name,
             context=self._config.cnocr_context,
-            rec_root=rec_root,
-            det_root=det_root,
+            rec_root=str(rec_root),
+            det_root=str(det_root),
         )
         self._resolved_device = self._config.cnocr_context
         return self._cnocr
