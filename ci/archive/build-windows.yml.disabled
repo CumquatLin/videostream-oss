@@ -59,7 +59,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-oss.txt
           pip install -r requirements-cnocr.txt
-          pip install pyinstaller pybind11
+          pip install pyinstaller pybind11 onnxruntime
 
       - name: Cache OCR models
         uses: actions/cache@v4
