@@ -94,6 +94,8 @@ a = Analysis(
         "jupyter",
         "notebook",
         "pytest",
+        "onnx",
+        "onnx.reference",
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
