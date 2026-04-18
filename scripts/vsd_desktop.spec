@@ -8,15 +8,27 @@ Usage:
 import sys
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+
 block_cipher = None
 
 PROJECT_ROOT = Path(SPECPATH).parent
 
+
+def _collect_optional(package: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
+    try:
+        return (
+            collect_data_files(package, include_py_files=True),
+            collect_dynamic_libs(package),
+            collect_submodules(package),
+        )
+    except Exception:
+        return ([], [], [])
+
+
 # ---------- Collect data files ----------
 datas = [
-    # Config files
     (str(PROJECT_ROOT / "config"), "config"),
-    # Sample video
     (str(PROJECT_ROOT / "samples"), "samples"),
 ]
 
@@ -24,10 +36,12 @@ model_cache = PROJECT_ROOT / ".model-cache"
 if model_cache.exists():
     datas.append((str(model_cache), ".model-cache"))
 
-# ---------- Collect hidden imports ----------
-# PyInstaller cannot detect dynamic imports in vsd_oss modules
+paddle_home = Path.home() / ".paddleocr"
+if paddle_home.exists():
+    datas.append((str(paddle_home), ".paddleocr"))
+
+binaries: list[tuple[str, str]] = []
 hiddenimports = [
-    # vsd_oss package
     "vsd_oss",
     "vsd_oss.config",
     "vsd_oss.pipeline",
@@ -40,40 +54,33 @@ hiddenimports = [
     "vsd_oss.capture_devices",
     "vsd_oss.desktop_app",
     "vsd_oss.models",
-    # PaddleOCR internals
-    "paddleocr",
-    "paddle",
-    "paddle.fluid",
-    "paddle.dataset",
-    "paddlenlp",
-    # CnOCR internals
-    "cnocr",
-    "cnstd",
-    # Presidio
     "presidio_analyzer",
     "presidio_analyzer.nlp_engine",
-    # Norfair
     "norfair",
-    # Image / Video
     "cv2",
     "numpy",
     "PIL",
     "PIL._tkinter_finder",
-    # Logging
     "logging",
     "logging.handlers",
-    # Threading / Queue
     "queue",
     "threading",
-    # JSON
     "json",
 ]
+
+for package_name in ("paddleocr", "paddle", "paddlenlp", "cnocr", "cnstd"):
+    package_datas, package_binaries, package_hiddenimports = _collect_optional(package_name)
+    datas.extend(package_datas)
+    binaries.extend(package_binaries)
+    hiddenimports.extend(package_hiddenimports)
+
+hiddenimports = sorted(set(hiddenimports))
 
 # ---------- Analysis ----------
 a = Analysis(
     [str(PROJECT_ROOT / "scripts" / "run_desktop_app.py")],
     pathex=[str(PROJECT_ROOT / "python")],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -106,7 +113,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=False,       # GUI application, no console window
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

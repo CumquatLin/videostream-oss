@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -13,4 +14,7 @@ from vsd_oss.desktop_app import run_desktop_app
 
 
 if __name__ == "__main__":
-    run_desktop_app()
+    parser = argparse.ArgumentParser(description="VSD Desktop App")
+    parser.add_argument("--smoke-ocr", action="store_true", help="Run OCR smoke test and exit")
+    args = parser.parse_args()
+    run_desktop_app(smoke_ocr=args.smoke_ocr)

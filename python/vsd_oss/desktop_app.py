@@ -1577,19 +1577,61 @@ class DesktopApp(QMainWindow):
 # ---------------------------------------------------------------------------
 # 模块级入口
 # ---------------------------------------------------------------------------
-def run_desktop_app() -> None:
-    """启动桌面应用。"""
+def run_desktop_app(smoke_ocr: bool = False) -> None:
+    """启动桌面应用。
+
+    Args:
+        smoke_ocr: If True, run a non-interactive OCR smoke test and exit.
+    """
     app = QApplication.instance()
     if app is None:
         app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setStyleSheet(DARK_QSS)
-    window = DesktopApp()
-    window.show()
-    sys.exit(app.exec())
+
+    if smoke_ocr:
+        _run_smoke_ocr_test(app)
+    else:
+        window = DesktopApp()
+        window.show()
+        sys.exit(app.exec())
 
 
 def _is_live_capture_source(source: str) -> bool:
     """判断输入源是否为实时采集源。"""
     normalized = source.strip().lower()
     return normalized.startswith(("avfoundation:", "camera:", "dshow:"))
+
+
+def _run_smoke_ocr_test(app: QApplication) -> None:
+    """Run a non-interactive OCR smoke test from inside the packaged bundle.
+
+    This validates that the PyInstaller bundle can load OCR engines and models correctly.
+    Exits with code 0 on success, 1 on failure.
+    """
+    try:
+        from .config import load_config
+        from .ocr_engine import PaddleOcrEngine
+
+        # Resolve config path from bundle or repo
+        bundle_dir = getattr(sys, "_MEIPASS", None)
+        if bundle_dir:
+            config_path = Path(bundle_dir) / "config" / "open_source_pipeline.json"
+        else:
+            config_path = ROOT / "config" / "open_source_pipeline.json"
+
+        if not config_path.exists():
+            print(f"[SMOKE FAIL] Config not found: {config_path}", file=sys.stderr)
+            sys.exit(1)
+
+        config = load_config(str(config_path))
+        engine = PaddleOcrEngine(config.ocr)
+        engine.prepare()
+
+        print(f"[SMOKE OK] backend={config.ocr.backend} device={engine.resolved_device}")
+        sys.exit(0)
+    except Exception as exc:
+        print(f"[SMOKE FAIL] {exc}", file=sys.stderr)
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)

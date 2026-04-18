@@ -1,7 +1,7 @@
 name: Build Windows EXE
 
 on:
-  workflow_dispatch:          # 手动触发：在 GitHub Actions 页面点击 "Run workflow"
+  workflow_dispatch:
     inputs:
       include_dll:
         description: "是否编译 C++ DLL"
@@ -12,7 +12,7 @@ on:
           - "true"
           - "false"
   push:
-    branches: [main, master]   # 推送到 main/master 自动触发
+    branches: [main, master]
     paths-ignore:
       - "**.md"
       - "docs/**"
@@ -23,19 +23,18 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      # ---------- 1. 检出代码 ----------
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ---------- 2. 配置 Python（带 pip 缓存） ----------
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: "pip"
-          cache-dependency-path: requirements-oss.txt
+          cache-dependency-path: |
+            requirements-oss.txt
+            requirements-cnocr.txt
 
-      # ---------- 3. FFmpeg 缓存 + 安装 ----------
       - name: Cache FFmpeg
         uses: actions/cache@v4
         id: ffmpeg-cache
@@ -55,14 +54,13 @@ jobs:
             echo "$FFMPEG_DIR" >> "$GITHUB_PATH"
           fi
 
-      # ---------- 4. 安装 Python 依赖 ----------
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-oss.txt
-          pip install pyinstaller
+          pip install -r requirements-cnocr.txt
+          pip install pyinstaller pybind11
 
-      # ---------- 5. OCR 模型缓存 + 下载 ----------
       - name: Cache OCR models
         uses: actions/cache@v4
         id: model-cache
@@ -70,14 +68,14 @@ jobs:
           path: |
             ~/.paddleocr
             .model-cache
-          key: ocr-models-${{ hashFiles('config/open_source_pipeline.json') }}
+          key: ocr-models-${{ hashFiles('config/open_source_pipeline.json', 'requirements-oss.txt', 'requirements-cnocr.txt') }}
           restore-keys: |
             ocr-models-
 
       - name: Download PaddleOCR models
-        if: steps.model-cache.outputs.cache-hit != 'true'
+        shell: bash
         run: |
-          python -c "
+          python - <<'PY'
           import sys
           sys.path.insert(0, 'python')
           from vsd_oss.ocr_engine import PaddleOcrEngine
@@ -86,23 +84,27 @@ jobs:
           engine = PaddleOcrEngine(cfg.ocr)
           engine.prepare()
           print('PaddleOCR models ready')
-          "
+          PY
 
       - name: Download CnOCR models
-        if: steps.model-cache.outputs.cache-hit != 'true'
+        shell: bash
         run: |
-          python -c "
-          import cnocr
-          c = cnocr.CnOcr(det_model_name='ch_PP-OCRv5_det', rec_model_name='densenet_lite_136-gru')
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, 'python')
+          from vsd_oss.config import load_config
+          from vsd_oss.ocr_engine import PaddleOcrEngine
+          cfg = load_config('config/open_source_pipeline.json')
+          cfg.ocr.backend = 'cnocr'
+          engine = PaddleOcrEngine(cfg.ocr)
+          engine.prepare()
           print('CnOCR models ready')
-          "
-        continue-on-error: true
+          PY
 
-      # ---------- 6. 编译 C++ DLL（默认开启） ----------
       - name: Compile C++ DLL
         if: ${{ github.event.inputs.include_dll != 'false' }}
+        shell: bash
         run: |
-          pip install pybind11
           cmake -B build_dll -DVSD_ENABLE_PYTHON_BRIDGE=ON -DVSD_ENABLE_FFMPEG=OFF
           cmake --build build_dll --config Release
           mkdir -p dll
@@ -110,40 +112,52 @@ jobs:
           cp include/vsd_api.h dll/
         continue-on-error: true
 
-      # ---------- 7. PyInstaller 打包 ----------
       - name: Build EXE with PyInstaller
         run: |
           pyinstaller scripts/vsd_desktop.spec --clean --noconfirm
 
-      # ---------- 8. 组装交付包 ----------
+      - name: Smoke test packaged OCR runtime
+        shell: bash
+        run: |
+          pushd "dist/VSD视频隐私遮盖系统" >/dev/null
+          ./VSD视频隐私遮盖系统.exe --smoke-ocr
+          popd >/dev/null
+
+      - name: Smoke test packaged EXE launch
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "dist/VSD视频隐私遮盖系统/VSD视频隐私遮盖系统.exe"
+          $proc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru
+          Start-Sleep -Seconds 10
+          if ($null -eq $proc -or $proc.HasExited) {
+            throw "Packaged EXE exited during smoke test"
+          }
+          Stop-Process -Id $proc.Id -Force
+
       - name: Assemble delivery package
         shell: bash
         run: |
           DELIVER_DIR="VSD视频隐私遮盖系统_Demo"
 
-          # 复制 PyInstaller 输出
           cp -r "dist/VSD视频隐私遮盖系统" "$DELIVER_DIR"
-
-          # 复制配置和文档
           cp -r config "$DELIVER_DIR/config"
           cp -r docs "$DELIVER_DIR/docs"
           cp -r samples "$DELIVER_DIR/samples" 2>/dev/null || mkdir -p "$DELIVER_DIR/samples"
+          cp -r "$HOME/.paddleocr" "$DELIVER_DIR/.paddleocr" 2>/dev/null || true
+          cp -r .model-cache "$DELIVER_DIR/.model-cache" 2>/dev/null || true
 
-          # 复制 FFmpeg 到交付包（运行时推流需要）
           FFMPEG_BIN=$(which ffmpeg 2>/dev/null || find /c/ProgramData/chocolatey -name "ffmpeg.exe" 2>/dev/null | head -1)
           if [ -n "$FFMPEG_BIN" ] && [ -f "$FFMPEG_BIN" ]; then
             cp "$FFMPEG_BIN" "$DELIVER_DIR/"
             echo "Bundled ffmpeg.exe into delivery package"
           fi
 
-          # 复制 C++ DLL（如果编译成功）
           if [ -f "dll/vsd_demo.dll" ]; then
             mkdir -p "$DELIVER_DIR/dll"
             cp dll/vsd_demo.dll "$DELIVER_DIR/dll/"
             cp dll/vsd_api.h "$DELIVER_DIR/dll/"
           fi
 
-          # 创建启动脚本
           cat > "$DELIVER_DIR/启动.bat" << 'EOF'
           @echo off
           chcp 65001 >nul
@@ -151,10 +165,8 @@ jobs:
           start "" "VSD视频隐私遮盖系统.exe"
           EOF
 
-          # 打包 ZIP
           7z a "$DELIVER_DIR.zip" "$DELIVER_DIR"
 
-      # ---------- 9. 上传产物 ----------
       - name: Upload ZIP artifact
         uses: actions/upload-artifact@v4
         with:
@@ -162,7 +174,6 @@ jobs:
           path: VSD视频隐私遮盖系统_Demo.zip
           retention-days: 14
 
-      # ---------- 10. 输出构建信息 ----------
       - name: Build summary
         shell: bash
         run: |

@@ -278,7 +278,23 @@ class PaddleOcrEngine:
 
 def _prepare_runtime_env() -> None:
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
-    os.environ.setdefault("MPLCONFIGDIR", "/tmp/vsd_mpl_cache")
+    if os.name == "nt":
+        os.environ.setdefault("MPLCONFIGDIR", str(_resolve_runtime_root() / ".mplconfig"))
+    else:
+        os.environ.setdefault("MPLCONFIGDIR", "/tmp/vsd_mpl_cache")
+
+    runtime_root = _resolve_runtime_root()
+    bundled_paddle_home = runtime_root / ".paddleocr"
+    if bundled_paddle_home.exists():
+        os.environ.setdefault("PADDLE_HOME", str(bundled_paddle_home))
+        os.environ.setdefault("PADDLEOCR_HOME", str(bundled_paddle_home))
+
+
+def _resolve_runtime_root() -> Path:
+    bundle_dir = getattr(__import__("sys"), "_MEIPASS", None)
+    if bundle_dir:
+        return Path(bundle_dir)
+    return Path.cwd()
 
 
 def _resolve_model_root(raw_path: str) -> Path:
