@@ -170,6 +170,9 @@ class PrivacyClassifier:
                 continue
             if match.entity_type not in self._config.enabled_entities:
                 continue
+            threshold = self._config.entity_thresholds.get(match.entity_type, self._config.default_threshold)
+            if match.score < threshold:
+                continue
             detections.append(
                 Detection(
                     entity_type=match.entity_type,

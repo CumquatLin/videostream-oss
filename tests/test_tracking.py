@@ -20,6 +20,49 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(len(tracked), 1)
         self.assertEqual(tracked[0].entity_type, "ADDRESS")
 
+    def test_min_hits_before_output_delays_new_track(self) -> None:
+        config = TrackerConfig(enabled=True, backend="distance", distance_threshold=24.0, ttl_frames=10, min_hits_before_output=2)
+        tracker = TrackingManager(config)
+        detection = Detection(
+            entity_type="ADDRESS",
+            score=0.9,
+            bbox=(10, 20, 100, 120),
+            text="请前往签到地点",
+            metadata={},
+        )
+
+        first = tracker.update([detection])
+        second = tracker.update([detection])
+
+        self.assertEqual(first, [])
+        self.assertEqual(len(second), 1)
+        self.assertEqual(second[0].metadata["track_hits"], 2)
+
+    def test_smoothing_alpha_blends_bbox_and_keeps_track_during_gap(self) -> None:
+        config = TrackerConfig(enabled=True, backend="distance", distance_threshold=40.0, ttl_frames=2, smoothing_alpha=0.5)
+        tracker = TrackingManager(config)
+        first_detection = Detection(
+            entity_type="ADDRESS",
+            score=0.9,
+            bbox=(0, 0, 10, 10),
+            text="地址一",
+            metadata={},
+        )
+        second_detection = Detection(
+            entity_type="ADDRESS",
+            score=0.95,
+            bbox=(10, 10, 20, 20),
+            text="地址一",
+            metadata={},
+        )
+
+        tracker.update([first_detection])
+        smoothed = tracker.update([second_detection])
+        retained = tracker.update([])
+
+        self.assertEqual(smoothed[0].bbox, (5, 5, 15, 15))
+        self.assertEqual(retained[0].bbox, (5, 5, 15, 15))
+
 
 if __name__ == "__main__":
     unittest.main()

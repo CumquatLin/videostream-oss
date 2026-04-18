@@ -98,6 +98,8 @@ class PrivacyConfig:
     )
     custom_keywords: list[str] = field(default_factory=lambda: ["姓名", "住址", "地址", "身份证号", "手机号"])
     custom_mask_terms: list[str] = field(default_factory=list)
+    default_threshold: float = 0.0
+    entity_thresholds: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -129,6 +131,8 @@ class TrackerConfig:
     hit_counter_max: int = 8
     initialization_delay: int = 1
     ttl_frames: int = 6
+    smoothing_alpha: float = 0.0
+    min_hits_before_output: int = 0
 
 
 @dataclass(slots=True)

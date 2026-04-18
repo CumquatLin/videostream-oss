@@ -146,6 +146,39 @@ class PiiRuleTests(unittest.TestCase):
         self.assertEqual(detections[0].entity_type, "ADDRESS")
         mock_arbiter.review_text.assert_called_once()
 
+    def test_default_threshold_filters_low_confidence_detection(self) -> None:
+        classifier = PrivacyClassifier(
+            PrivacyConfig(enable_presidio=False, enabled_entities=["ADDRESS"], default_threshold=0.85)
+        )
+
+        detections = classifier.classify_regions([TextRegion(text="附近地图", score=0.82, bbox=(0, 0, 20, 10))])
+
+        self.assertEqual(detections, [])
+
+    def test_entity_threshold_overrides_default_threshold(self) -> None:
+        classifier = PrivacyClassifier(
+            PrivacyConfig(
+                enable_presidio=False,
+                enabled_entities=["ADDRESS"],
+                default_threshold=0.9,
+                entity_thresholds={"ADDRESS": 0.8},
+            )
+        )
+
+        detections = classifier.classify_regions([TextRegion(text="附近地图", score=0.79, bbox=(0, 0, 20, 10))])
+
+        self.assertEqual(len(detections), 1)
+        self.assertEqual(detections[0].entity_type, "ADDRESS")
+
+    def test_high_ocr_score_does_not_bypass_entity_threshold(self) -> None:
+        classifier = PrivacyClassifier(
+            PrivacyConfig(enable_presidio=False, enabled_entities=["ADDRESS"], default_threshold=0.85)
+        )
+
+        detections = classifier.classify_regions([TextRegion(text="附近地图", score=0.99, bbox=(0, 0, 20, 10))])
+
+        self.assertEqual(detections, [])
+
 
 if __name__ == "__main__":
     unittest.main()

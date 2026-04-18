@@ -3,8 +3,6 @@ from __future__ import annotations
 import math
 from typing import Any
 
-import numpy as np
-
 from .config import TrackerConfig
 from .dataclass_compat import dataclass
 from .models import BBox, Detection
@@ -25,11 +23,34 @@ def _distance(a: BBox, b: BBox) -> float:
 class _Track:
     detection: Detection
     ttl: int
+    hits: int = 1
 
 
-def _to_norfair_points(bbox: BBox) -> np.ndarray:
+def _to_norfair_points(bbox: BBox) -> Any:
+    import numpy as np
+
     x1, y1, x2, y2 = bbox
     return np.asarray([[float(x1), float(y1)], [float(x2), float(y2)]], dtype=np.float32)
+
+
+def _copy_detection(detection: Detection) -> Detection:
+    return Detection(
+        entity_type=detection.entity_type,
+        score=detection.score,
+        bbox=detection.bbox,
+        text=detection.text,
+        metadata=dict(detection.metadata),
+    )
+
+
+def _smooth_bbox(previous_bbox: BBox, current_bbox: BBox, alpha: float) -> BBox:
+    if alpha <= 0.0:
+        return current_bbox
+    bounded_alpha = min(alpha, 1.0)
+    return tuple(
+        int(round((1.0 - bounded_alpha) * previous + bounded_alpha * current))
+        for previous, current in zip(previous_bbox, current_bbox)
+    )
 
 
 class TrackingManager:
@@ -63,14 +84,21 @@ class TrackingManager:
     def update(self, detections: list[Detection]) -> list[Detection]:
         if not self._config.enabled:
             return detections
-        if self._ensure_norfair():
-            tracked = self._update_with_norfair(detections)
-            if tracked is not None:
-                return tracked
 
+        tracked = detections
+        if self._ensure_norfair():
+            norfair_tracked = self._update_with_norfair(detections)
+            if norfair_tracked is not None:
+                tracked = norfair_tracked
+
+        return self._update_tracks(tracked)
+
+    def _update_tracks(self, detections: list[Detection]) -> list[Detection]:
         remaining = list(self._tracks)
         next_tracks: list[_Track] = []
         output: list[Detection] = []
+        required_hits = max(1, int(self._config.min_hits_before_output))
+        smoothing_alpha = float(self._config.smoothing_alpha)
 
         for detection in detections:
             best_index = -1
@@ -82,22 +110,52 @@ class TrackingManager:
                 if distance < best_distance:
                     best_distance = distance
                     best_index = index
+
             if best_index >= 0 and best_distance <= self._config.distance_threshold:
                 track = remaining.pop(best_index)
-                track.detection = detection
-                track.ttl = self._config.ttl_frames
-                next_tracks.append(track)
-                output.append(detection)
+                smoothed_bbox = _smooth_bbox(track.detection.bbox, detection.bbox, smoothing_alpha)
+                hits = track.hits + 1
+                metadata = {
+                    **track.detection.metadata,
+                    **detection.metadata,
+                    "track_hits": hits,
+                    "tracker": detection.metadata.get("tracker", track.detection.metadata.get("tracker", "distance")),
+                }
+                track = _Track(
+                    detection=Detection(
+                        entity_type=detection.entity_type,
+                        score=detection.score,
+                        bbox=smoothed_bbox,
+                        text=detection.text or track.detection.text,
+                        metadata=metadata,
+                    ),
+                    ttl=self._config.ttl_frames,
+                    hits=hits,
+                )
             else:
-                track = _Track(detection=detection, ttl=self._config.ttl_frames)
-                next_tracks.append(track)
-                output.append(detection)
+                metadata = {**detection.metadata, "track_hits": 1, "tracker": detection.metadata.get("tracker", "distance")}
+                track = _Track(
+                    detection=Detection(
+                        entity_type=detection.entity_type,
+                        score=detection.score,
+                        bbox=detection.bbox,
+                        text=detection.text,
+                        metadata=metadata,
+                    ),
+                    ttl=self._config.ttl_frames,
+                    hits=1,
+                )
+
+            next_tracks.append(track)
+            if track.hits >= required_hits:
+                output.append(_copy_detection(track.detection))
 
         for track in remaining:
             track.ttl -= 1
             if track.ttl > 0:
                 next_tracks.append(track)
-                output.append(track.detection)
+                if track.hits >= required_hits:
+                    output.append(_copy_detection(track.detection))
 
         self._tracks = next_tracks
         return output
@@ -105,6 +163,8 @@ class TrackingManager:
     def _update_with_norfair(self, detections: list[Detection]) -> list[Detection] | None:
         if self._norfair_tracker is None or self._norfair_detection_cls is None:
             return None
+
+        import numpy as np
 
         norfair_inputs = []
         for detection in detections:
