@@ -46,6 +46,7 @@ class OcrConfig:
     max_roi_count: int = 4
     max_roi_area_ratio: float = 0.45
     adaptive_interval_factor: float = 1.2
+    adaptive_interval_max_frames: int = 24
     device: str = "auto"
     fallback_to_cpu: bool = True
     warmup: bool = True
@@ -85,6 +86,17 @@ class RealtimeConfig:
 @dataclass(slots=True)
 class PrivacyConfig:
     mode: str = "rules"
+    name_detection_mode: str = "high_speed"
+    custom_mask_terms_enabled: bool = True
+    enforce_cloud_in_high_security: bool = False
+    sticky_mask_enabled: bool = True
+    sticky_mask_frames: int = 90
+    sticky_mask_padding: int = 10
+    sticky_mask_right_expand: int = 180
+    sticky_mask_min_score: float = 0.55
+    sticky_mask_entities: list[str] = field(
+        default_factory=lambda: ["PERSON", "PHONE_NUMBER", "ID_CARD", "ADDRESS", "CUSTOM_ID", "CUSTOM_TEXT"]
+    )
     enable_presidio: bool = True
     enabled_entities: list[str] = field(
         default_factory=lambda: [
@@ -108,6 +120,9 @@ class LlmConfig:
     provider: str = "ollama"
     model: str = "qwen3:4b"
     endpoint: str = "http://127.0.0.1:11434/api/chat"
+    api_key: str = ""
+    api_key_header: str = "Authorization"
+    api_key_prefix: str = "Bearer "
     timeout_seconds: float = 20.0
     think: bool = False
     stream: bool = False
@@ -120,6 +135,7 @@ class LlmConfig:
     allow_promotion_without_rule: bool = False
     max_reviews_per_frame: int = 2
     combined_fast_threshold: float = 0.9
+    security_review_all_texts: bool = False
     review_entities: list[str] = field(default_factory=lambda: ["PERSON", "ADDRESS", "CUSTOM_TEXT"])
 
 
@@ -142,6 +158,9 @@ class MaskConfig:
     default_min_width: int = 0
     default_min_height: int = 0
     replacement_text: str = ""
+    replacement_text_enabled: bool = True
+    replacement_text_candidates: list[str] = field(default_factory=list)
+    replacement_text_strategy: str = "cycle"
     replacement_text_entities: list[str] = field(default_factory=list)
     replacement_text_scale: float = 0.8
     replacement_text_thickness: int = 2

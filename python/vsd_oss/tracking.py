@@ -73,13 +73,21 @@ class TrackingManager:
         except Exception:
             return False
         self._norfair_detection_cls = NorfairDetection
-        self._norfair_tracker = Tracker(
-            distance_function="euclidean",
+        tracker_kwargs = dict(
             distance_threshold=self._config.distance_threshold,
             hit_counter_max=self._config.hit_counter_max,
             initialization_delay=self._config.initialization_delay,
         )
-        return True
+        for distance_name in ("euclidean", "mean_euclidean"):
+            try:
+                self._norfair_tracker = Tracker(
+                    distance_function=distance_name,
+                    **tracker_kwargs,
+                )
+                return True
+            except Exception:
+                self._norfair_tracker = None
+        return False
 
     def update(self, detections: list[Detection]) -> list[Detection]:
         if not self._config.enabled:
@@ -92,6 +100,22 @@ class TrackingManager:
                 tracked = norfair_tracked
 
         return self._update_tracks(tracked)
+
+    def tick(self) -> list[Detection]:
+        if not self._config.enabled:
+            return []
+
+        required_hits = max(1, int(self._config.min_hits_before_output))
+        output: list[Detection] = []
+        next_tracks: list[_Track] = []
+        for track in self._tracks:
+            if track.hits >= required_hits:
+                output.append(_copy_detection(track.detection))
+            track.ttl -= 1
+            if track.ttl > 0:
+                next_tracks.append(track)
+        self._tracks = next_tracks
+        return output
 
     def _update_tracks(self, detections: list[Detection]) -> list[Detection]:
         remaining = list(self._tracks)

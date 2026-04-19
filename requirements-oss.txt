@@ -1,8 +1,9 @@
 numpy>=1.21
-opencv-python>=4.5
+opencv-contrib-python==4.10.0.84
 paddleocr>=2.6
-paddlepaddle>=2.5
 presidio-analyzer>=2.0
 norfair>=2.0
 PyQt5>=5.15
 Pillow>=9.0
+sentencepiece>=0.2
+imageio-ffmpeg>=0.6

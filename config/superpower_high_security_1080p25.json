@@ -1,0 +1,145 @@
+{
+  "input": {
+    "source": "samples/input.mp4",
+    "reconnect_max_attempts": 5,
+    "reconnect_delay_seconds": 2.0
+  },
+  "output": {
+    "target": "output/superpower_high_security_masked.mp4",
+    "codec": "libx264",
+    "preset": "medium",
+    "crf": 21
+  },
+  "ocr": {
+    "backend": "paddle",
+    "lang": "ch",
+    "threshold": 0.3,
+    "detection_model_name": "PP-OCRv5_mobile_det",
+    "recognition_model_name": "PP-OCRv5_mobile_rec",
+    "max_side_len": 1280,
+    "process_every_n_frames": 1,
+    "full_frame_interval": 1,
+    "adaptive_interval_factor": 1.0,
+    "adaptive_interval_max_frames": 2,
+    "device": "auto",
+    "fallback_to_cpu": true,
+    "warmup": true,
+    "low_res_enhancement_enabled": true,
+    "low_res_trigger_max_side": 2160,
+    "low_res_upscale_factor": 3.0,
+    "low_res_preprocess_variants": [
+      "original",
+      "clahe",
+      "sharpen",
+      "otsu"
+    ],
+    "heavy_detection_model_name": "PP-OCRv5_server_det",
+    "heavy_recognition_model_name": "PP-OCRv5_server_rec",
+    "heavy_max_side_len": 1536,
+    "heavy_retry_enabled": true,
+    "heavy_retry_max_pixels": 2500000,
+    "heavy_retry_variants": [
+      "clahe",
+      "sharpen"
+    ]
+  },
+  "realtime": {
+    "enabled": true,
+    "pace_to_input_fps": true,
+    "drop_frames_when_behind": false,
+    "max_lag_frames": 8.0,
+    "ocr_lag_threshold_frames": 3.0,
+    "max_drop_batch": 2,
+    "capture_queue_size": 4,
+    "ocr_queue_size": 1,
+    "ocr_result_queue_size": 2,
+    "output_queue_size": 4
+  },
+  "privacy": {
+    "mode": "high_security",
+    "name_detection_mode": "high_security",
+    "custom_mask_terms_enabled": true,
+    "sticky_mask_enabled": true,
+    "sticky_mask_frames": 240,
+    "sticky_mask_padding": 14,
+    "sticky_mask_right_expand": 320,
+    "sticky_mask_min_score": 0.35,
+    "enforce_cloud_in_high_security": false,
+    "enable_presidio": false,
+    "enabled_entities": [
+      "PERSON",
+      "PHONE_NUMBER",
+      "ID_CARD",
+      "ADDRESS",
+      "CUSTOM_ID",
+      "CUSTOM_TEXT"
+    ],
+    "custom_keywords": [
+      "姓名",
+      "联系人",
+      "地址",
+      "住址",
+      "家庭住址",
+      "签到地点",
+      "手机号",
+      "手机号码",
+      "身份证号"
+    ],
+    "custom_mask_terms": []
+  },
+  "llm": {
+    "enabled": true,
+    "provider": "ollama",
+    "model": "qwen3:4b",
+    "endpoint": "http://127.0.0.1:11434/api/chat",
+    "api_key": "",
+    "api_key_header": "Authorization",
+    "api_key_prefix": "Bearer ",
+    "timeout_seconds": 20.0,
+    "think": false,
+    "stream": false,
+    "warmup": false,
+    "num_predict": 120,
+    "temperature": 0.0,
+    "max_context_items": 3,
+    "max_text_length": 64,
+    "cache_size": 1024,
+    "allow_promotion_without_rule": true,
+    "max_reviews_per_frame": 10,
+    "combined_fast_threshold": 0.55,
+    "security_review_all_texts": true,
+    "review_entities": [
+      "PERSON",
+      "ADDRESS",
+      "CUSTOM_TEXT"
+    ]
+  },
+  "tracker": {
+    "enabled": true,
+    "backend": "distance",
+    "distance_threshold": 55.0,
+    "hit_counter_max": 10,
+    "initialization_delay": 1,
+    "ttl_frames": 30
+  },
+  "mask": {
+    "default_style": "solid",
+    "default_padding": 14,
+    "replacement_text_enabled": false,
+    "replacement_text_candidates": [
+      "***",
+      "###",
+      "XXX"
+    ],
+    "replacement_text_strategy": "cycle",
+    "entity_styles": {
+      "PERSON": "mosaic",
+      "PHONE_NUMBER": "solid",
+      "ID_CARD": "solid",
+      "ADDRESS": "blur",
+      "CUSTOM_ID": "solid",
+      "CUSTOM_TEXT": "mosaic"
+    }
+  },
+  "debug": false
+}

@@ -63,6 +63,27 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(smoothed[0].bbox, (5, 5, 15, 15))
         self.assertEqual(retained[0].bbox, (5, 5, 15, 15))
 
+    def test_tick_keeps_track_visible_while_consuming_ttl(self) -> None:
+        config = TrackerConfig(enabled=True, backend="distance", distance_threshold=24.0, ttl_frames=2)
+        tracker = TrackingManager(config)
+        detection = Detection(
+            entity_type="PERSON",
+            score=0.92,
+            bbox=(20, 20, 80, 60),
+            text="张三",
+            metadata={},
+        )
+
+        tracker.update([detection])
+        first_gap = tracker.tick()
+        second_gap = tracker.tick()
+
+        self.assertEqual(len(first_gap), 1)
+        self.assertEqual(first_gap[0].bbox, detection.bbox)
+        self.assertEqual(len(second_gap), 1)
+        self.assertEqual(second_gap[0].bbox, detection.bbox)
+        self.assertEqual(tracker.tick(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

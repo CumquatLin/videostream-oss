@@ -15,6 +15,7 @@ class ArbitrationDecision:
     entity_type: str | None
     reason: str
     confidence: float
+    cached: bool = False
 
 
 class OllamaArbiter:
@@ -69,7 +70,13 @@ class OllamaArbiter:
         cached = self._cache.get(cache_key)
         if cached is not None:
             self._cache.move_to_end(cache_key)
-            return cached
+            return ArbitrationDecision(
+                mask=cached.mask,
+                entity_type=cached.entity_type,
+                reason=cached.reason,
+                confidence=cached.confidence,
+                cached=True,
+            )
 
         if self._config.warmup and not self._warmed:
             self.warmup()
@@ -135,13 +142,25 @@ class OllamaArbiter:
             req = request.Request(
                 self._config.endpoint,
                 data=body,
-                headers={"Content-Type": "application/json"},
+                headers=self._build_headers(),
                 method="POST",
             )
             with request.urlopen(req, timeout=timeout) as response:
                 return response.read().decode("utf-8")
         except (error.URLError, TimeoutError, OSError):
             return None
+
+    def _build_headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        api_key = (self._config.api_key or "").strip()
+        if not api_key:
+            return headers
+        header_name = (self._config.api_key_header or "Authorization").strip() or "Authorization"
+        prefix = self._config.api_key_prefix or ""
+        if prefix and not api_key.startswith(prefix):
+            api_key = f"{prefix}{api_key}"
+        headers[header_name] = api_key
+        return headers
 
     def _parse_response(self, raw: str) -> ArbitrationDecision | None:
         try:

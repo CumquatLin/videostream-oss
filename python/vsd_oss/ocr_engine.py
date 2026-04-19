@@ -3,10 +3,15 @@ from __future__ import annotations
 from dataclasses import replace
 import os
 from pathlib import Path
+import shutil
+import site
+import sysconfig
 from typing import Any
 
 from .config import OcrConfig
 from .models import BBox, TextRegion
+
+_WINDOWS_DLL_DIR_HANDLES: list[Any] = []
 
 
 class PaddleOcrEngine:
@@ -166,7 +171,10 @@ class PaddleOcrEngine:
         if self._can_use_heavy_retry(frame):
             heavy_variants = self._select_heavy_retry_variants(variants)
             for _, variant_frame, input_scale in heavy_variants:
-                regions = self._recognize_image(variant_frame, offset=offset, input_scale=input_scale, heavy=True)
+                try:
+                    regions = self._recognize_image(variant_frame, offset=offset, input_scale=input_scale, heavy=True)
+                except Exception:
+                    return []
                 if regions:
                     return regions
         return []
@@ -202,6 +210,18 @@ class PaddleOcrEngine:
         if not results:
             return regions
 
+        if isinstance(results, list) and results and isinstance(results[0], dict):
+            for item in results:
+                regions.extend(
+                    self._parse_paddle_v3_result_item(
+                        item,
+                        offset=offset,
+                        scale=scale,
+                        input_scale=input_scale,
+                    )
+                )
+            return regions
+
         first_level = results[0] if isinstance(results, list) and results else []
         for line in first_level or []:
             if not line or len(line) != 2:
@@ -212,11 +232,46 @@ class PaddleOcrEngine:
             text, score = text_info[0], float(text_info[1])
             if score < self._config.threshold:
                 continue
-            xs = [int((point[0] / scale) / input_scale) + offset[0] for point in points]
-            ys = [int((point[1] / scale) / input_scale) + offset[1] for point in points]
-            bbox = (min(xs), min(ys), max(xs), max(ys))
+            bbox = self._points_to_bbox(points, offset=offset, scale=scale, input_scale=input_scale)
             regions.append(TextRegion(text=str(text), score=score, bbox=bbox))
         return regions
+
+    def _parse_paddle_v3_result_item(
+        self,
+        item: dict[str, Any],
+        offset: tuple[int, int],
+        scale: float,
+        input_scale: float,
+    ) -> list[TextRegion]:
+        texts = list(item.get("rec_texts") or [])
+        scores = list(item.get("rec_scores") or [])
+        polys = item.get("rec_polys") or item.get("dt_polys") or item.get("rec_boxes") or []
+        count = min(len(texts), len(scores), len(polys))
+        regions: list[TextRegion] = []
+        for index in range(count):
+            text = str(texts[index] or "")
+            score = float(scores[index] or 0.0)
+            if not text or score < self._config.threshold:
+                continue
+            bbox = self._points_to_bbox(polys[index], offset=offset, scale=scale, input_scale=input_scale)
+            regions.append(TextRegion(text=text, score=score, bbox=bbox))
+        return regions
+
+    def _points_to_bbox(
+        self,
+        points: Any,
+        offset: tuple[int, int],
+        scale: float,
+        input_scale: float,
+    ) -> BBox:
+        xs: list[int] = []
+        ys: list[int] = []
+        for point in points:
+            x = point[0] if isinstance(point, (list, tuple)) else point[0]
+            y = point[1] if isinstance(point, (list, tuple)) else point[1]
+            xs.append(int((float(x) / scale) / input_scale) + offset[0])
+            ys.append(int((float(y) / scale) / input_scale) + offset[1])
+        return (min(xs), min(ys), max(xs), max(ys))
 
     def _recognize_image_cnocr(
         self,
@@ -280,14 +335,76 @@ def _prepare_runtime_env() -> None:
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
     if os.name == "nt":
         os.environ.setdefault("MPLCONFIGDIR", str(_resolve_runtime_root() / ".mplconfig"))
+        os.environ.setdefault("PADDLE_PDX_ENABLE_MKLDNN_BYDEFAULT", "False")
+        _add_windows_nvidia_dll_dirs()
     else:
         os.environ.setdefault("MPLCONFIGDIR", "/tmp/vsd_mpl_cache")
 
     runtime_root = _resolve_runtime_root()
     bundled_paddle_home = runtime_root / ".paddleocr"
-    if bundled_paddle_home.exists():
-        os.environ.setdefault("PADDLE_HOME", str(bundled_paddle_home))
-        os.environ.setdefault("PADDLEOCR_HOME", str(bundled_paddle_home))
+    bundled_paddlex_home = runtime_root / ".paddlex"
+    if os.name == "nt":
+        cache_root = _resolve_windows_cache_root()
+        paddlex_home = cache_root / ".paddlex"
+        paddle_home = cache_root / ".paddleocr"
+        _seed_runtime_cache(paddlex_home, [bundled_paddlex_home, Path.home() / ".paddlex"])
+        _seed_runtime_cache(paddle_home, [bundled_paddle_home, Path.home() / ".paddleocr"])
+        os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(paddlex_home))
+        os.environ.setdefault("PADDLE_HOME", str(paddle_home))
+        os.environ.setdefault("PADDLEOCR_HOME", str(paddle_home))
+    else:
+        if bundled_paddle_home.exists():
+            os.environ.setdefault("PADDLE_HOME", str(bundled_paddle_home))
+            os.environ.setdefault("PADDLEOCR_HOME", str(bundled_paddle_home))
+        if bundled_paddlex_home.exists():
+            os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(bundled_paddlex_home))
+
+
+def _add_windows_nvidia_dll_dirs() -> None:
+    if os.name != "nt":
+        return
+    candidate_roots: list[Path] = []
+    try:
+        candidate_roots.extend(Path(item) for item in site.getsitepackages())
+    except Exception:
+        pass
+    try:
+        purelib = sysconfig.get_paths().get("purelib")
+        if purelib:
+            candidate_roots.append(Path(purelib))
+    except Exception:
+        pass
+
+    dll_dirs: list[Path] = []
+    seen: set[str] = set()
+    for root in candidate_roots:
+        nvidia_root = root / "nvidia"
+        if not nvidia_root.exists():
+            continue
+        for dll_path in nvidia_root.rglob("*.dll"):
+            dll_dir = dll_path.parent
+            key = str(dll_dir).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            dll_dirs.append(dll_dir)
+
+    if not dll_dirs:
+        return
+    path_parts = os.environ.get("PATH", "").split(os.pathsep)
+    existing = {part.casefold() for part in path_parts if part}
+    prepend_parts: list[str] = []
+    for dll_dir in dll_dirs:
+        dll_dir_text = str(dll_dir)
+        if dll_dir_text.casefold() not in existing:
+            prepend_parts.append(dll_dir_text)
+        try:
+            handle = os.add_dll_directory(dll_dir_text)
+        except (AttributeError, FileNotFoundError, OSError):
+            continue
+        _WINDOWS_DLL_DIR_HANDLES.append(handle)
+    if prepend_parts:
+        os.environ["PATH"] = os.pathsep.join(prepend_parts + path_parts)
 
 
 def _resolve_runtime_root() -> Path:
@@ -295,6 +412,29 @@ def _resolve_runtime_root() -> Path:
     if bundle_dir:
         return Path(bundle_dir)
     return Path.cwd()
+
+
+def _resolve_windows_cache_root() -> Path:
+    public_dir = os.environ.get("PUBLIC")
+    base = Path(public_dir) if public_dir else Path("C:/Users/Public")
+    if any(ord(ch) > 127 for ch in str(base)):
+        base = Path(os.environ.get("SystemDrive", "C:")) / "VSDCache"
+        return base
+    return base / "VSDCache"
+
+
+def _seed_runtime_cache(target: Path, candidates: list[Path]) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    if any(target.iterdir()):
+        return
+    for candidate in candidates:
+        if not candidate.exists():
+            continue
+        try:
+            shutil.copytree(candidate, target, dirs_exist_ok=True)
+            return
+        except Exception:
+            continue
 
 
 def _resolve_model_root(raw_path: str) -> Path:

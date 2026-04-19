@@ -47,6 +47,15 @@ echo.
 echo [3/7] 安装 Python 依赖...
 pip install --upgrade pip -q
 pip install -r requirements-oss.txt -q
+where nvidia-smi >nul 2>&1
+if %errorlevel% equ 0 (
+    echo [GPU] 检测到 NVIDIA GPU，安装 Paddle GPU 运行时...
+    pip uninstall -y paddlepaddle >nul 2>&1
+    pip install -r requirements-paddle-gpu-cu130.txt -q
+) else (
+    echo [CPU] 未检测到 NVIDIA GPU，安装 Paddle CPU 运行时...
+    pip install -r requirements-paddle-cpu.txt -q
+)
 pip install -r requirements-cnocr.txt -q
 pip install pyinstaller pybind11 -q
 if %errorlevel% neq 0 (
@@ -120,6 +129,7 @@ xcopy "docs" "%DELIVER_DIR%\docs\" /E /I /Y /Q >nul 2>&1
 xcopy "config" "%DELIVER_DIR%\config\" /E /I /Y /Q >nul 2>&1
 xcopy "samples" "%DELIVER_DIR%\samples\" /E /I /Y /Q >nul 2>&1
 xcopy "%USERPROFILE%\.paddleocr" "%DELIVER_DIR%\.paddleocr\" /E /I /Y /Q >nul 2>&1
+xcopy "%USERPROFILE%\.paddlex" "%DELIVER_DIR%\.paddlex\" /E /I /Y /Q >nul 2>&1
 xcopy ".model-cache" "%DELIVER_DIR%\.model-cache\" /E /I /Y /Q >nul 2>&1
 
 where ffmpeg >nul 2>&1

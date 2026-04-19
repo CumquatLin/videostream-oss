@@ -94,8 +94,86 @@ from .pipeline import VideoPrivacyPipeline
 # ---------------------------------------------------------------------------
 # 路径常量
 # ---------------------------------------------------------------------------
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = ROOT / "config" / "open_source_pipeline.json"
+APP_ROOT = Path(__file__).resolve().parents[2]
+BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", APP_ROOT))
+EXECUTABLE_ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else APP_ROOT
+
+
+def _resource_search_roots() -> list[Path]:
+    """Return likely roots for bundled resources in dev and PyInstaller layouts."""
+    roots = [
+        APP_ROOT,
+        BUNDLE_ROOT,
+        EXECUTABLE_ROOT,
+        APP_ROOT / "_internal",
+        BUNDLE_ROOT / "_internal",
+        EXECUTABLE_ROOT / "_internal",
+    ]
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = str(root)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(root)
+    return deduped
+
+
+def _resolve_resource_dir(name: str) -> Path:
+    """Resolve a bundled resource directory for dev and PyInstaller runs."""
+    candidates = [root / name for root in _resource_search_roots()]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+def _resolve_resource_file(*parts: str) -> Path:
+    """Resolve a bundled resource file for dev and PyInstaller runs."""
+    relative = Path(*parts)
+    candidates = [root / relative for root in _resource_search_roots()]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+ROOT = APP_ROOT
+CONFIG_DIR = _resolve_resource_dir("config")
+DEFAULT_CONFIG = _resolve_resource_file("config", "open_source_pipeline.json")
+DEFAULT_LIVE_OUTPUT = ROOT / "output" / "live_capture_masked.mp4"
+MAX_LOG_BLOCKS = 300
+MAX_EVENTS_PER_POLL = 40
+PREVIEW_FRAME_INTERVAL = 3
+MASK_STYLE_OPTIONS: list[tuple[str, str]] = [
+    ("mosaic", "马赛克"),
+    ("blur", "模糊"),
+    ("solid", "实心遮挡"),
+]
+
+
+def _set_mask_style_combo(combo: QComboBox, style: str) -> None:
+    normalized = (style or "").strip().lower()
+    index = combo.findData(normalized)
+    if index < 0:
+        index = combo.findData("mosaic")
+    if index >= 0:
+        combo.setCurrentIndex(index)
+
+
+def _populate_mask_style_combo(combo: QComboBox, current_style: str) -> None:
+    combo.clear()
+    for value, label in MASK_STYLE_OPTIONS:
+        combo.addItem(label, value)
+    _set_mask_style_combo(combo, current_style)
+
+
+def _current_mask_style(combo: QComboBox, fallback: str = "mosaic") -> str:
+    value = combo.currentData()
+    if isinstance(value, str) and value.strip():
+        return value.strip().lower()
+    return fallback
 
 # ---------------------------------------------------------------------------
 # 平台字体
@@ -592,6 +670,7 @@ class DesktopApp(QMainWindow):
         self._preview_pixmap: QPixmap | None = None
         self._capture_device_options: list[tuple[str, str]] = []
         self._device_scan_worker: threading.Thread | None = None
+        self._last_preview_frame_index = -1
 
         # 统计
         self._frame_count = 0
@@ -711,7 +790,7 @@ class DesktopApp(QMainWindow):
         file_label = QLabel("视频文件:")
         file_label.setFixedWidth(70)
         self.input_edit = QLineEdit()
-        self.input_edit.setPlaceholderText("选择视频文件路径...")
+        self.input_edit.setPlaceholderText("选择视频文件路径，或输入 window:窗口标题?size=1280x720&fps=30")
         browse_input_btn = QPushButton("浏览")
         browse_input_btn.setObjectName("browseButton")
         browse_input_btn.setFixedWidth(60)
@@ -849,6 +928,9 @@ class DesktopApp(QMainWindow):
         self.live_preview_cb = QCheckBox("实时源优先本地预览（输出可选）")
         self.live_preview_cb.setChecked(True)
         cl.addWidget(self.live_preview_cb)
+        self.realtime_debug_cb = QCheckBox("实时调试模式（打印 OCR 文本与命中结果）")
+        self.realtime_debug_cb.setChecked(False)
+        cl.addWidget(self.realtime_debug_cb)
 
         # 输出延时帧
         delay_row = QHBoxLayout()
@@ -858,7 +940,7 @@ class DesktopApp(QMainWindow):
         self.output_delay_spin = QSpinBox()
         self.output_delay_spin.setRange(0, 300)
         self.output_delay_spin.setSingleStep(1)
-        self.output_delay_spin.setValue(0)
+        self.output_delay_spin.setValue(6)
         self.output_delay_spin.setFixedWidth(100)
         delay_hint = QLabel("（实时流推荐 0-3 帧）")
         delay_hint.setStyleSheet("color: #8888a0; font-size: 11px; background: transparent;")
@@ -895,6 +977,15 @@ class DesktopApp(QMainWindow):
         entity_grid.addWidget(self.enable_id_cb)
         entity_grid.addStretch()
         cl.addLayout(entity_grid)
+        mask_style_row = QHBoxLayout()
+        mask_style_row.setSpacing(6)
+        mask_style_label = QLabel("识别区域样式:")
+        mask_style_label.setFixedWidth(90)
+        self.mask_style_combo = QComboBox()
+        _populate_mask_style_combo(self.mask_style_combo, "mosaic")
+        mask_style_row.addWidget(mask_style_label)
+        mask_style_row.addWidget(self.mask_style_combo, stretch=1)
+        cl.addLayout(mask_style_row)
 
         # 自定义打码词
         custom_label = QLabel("自定义打码词（逗号或换行分隔）:")
@@ -912,6 +1003,15 @@ class DesktopApp(QMainWindow):
         self.forced_regions_edit.setPlaceholderText("例如：\n10,20,160,80\n220,40,360,120")
         self.forced_regions_edit.setFixedHeight(72)
         cl.addWidget(self.forced_regions_edit)
+        forced_style_row = QHBoxLayout()
+        forced_style_row.setSpacing(6)
+        forced_style_label = QLabel("固定区域样式:")
+        forced_style_label.setFixedWidth(90)
+        self.forced_mask_style_combo = QComboBox()
+        _populate_mask_style_combo(self.forced_mask_style_combo, "solid")
+        forced_style_row.addWidget(forced_style_label)
+        forced_style_row.addWidget(self.forced_mask_style_combo, stretch=1)
+        cl.addLayout(forced_style_row)
 
         # 基础配置文件
         config_row = QHBoxLayout()
@@ -927,6 +1027,7 @@ class DesktopApp(QMainWindow):
         config_row.addWidget(self.config_edit, stretch=1)
         config_row.addWidget(browse_config_btn)
         cl.addLayout(config_row)
+        self._apply_mask_style_defaults(DEFAULT_CONFIG)
 
         parent_layout.addWidget(group)
 
@@ -969,6 +1070,7 @@ class DesktopApp(QMainWindow):
         self.log_edit = QPlainTextEdit()
         self.log_edit.setReadOnly(True)
         self.log_edit.setMaximumHeight(200)
+        self.log_edit.setMaximumBlockCount(MAX_LOG_BLOCKS)
         self.log_edit.setPlaceholderText("日志将在此处显示...")
         parent_layout.addWidget(self.log_edit)
 
@@ -1076,11 +1178,12 @@ class DesktopApp(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择基础配置",
-            str(ROOT / "config"),
+            str(CONFIG_DIR),
             "JSON 配置 (*.json);;所有文件 (*)",
         )
         if path:
             self.config_edit.setText(path)
+            self._apply_mask_style_defaults(path)
 
     # -----------------------------------------------------------------------
     # 设备扫描
@@ -1178,8 +1281,8 @@ class DesktopApp(QMainWindow):
             return
         label, source = self._capture_device_options[index]
         self.input_edit.setText(source)
-        if self.live_preview_cb.isChecked():
-            self.output_edit.setText("")
+        if not self.output_edit.text().strip():
+            self.output_edit.setText(str(DEFAULT_LIVE_OUTPUT))
         self._append_log(f"已选择实时源: {source}")
 
         # 更新设备信息
@@ -1204,12 +1307,35 @@ class DesktopApp(QMainWindow):
         config.output.target = self.output_edit.text()
         config.output.stream_url = self.stream_url_edit.text().strip()
 
-        if self.live_preview_cb.isChecked() and _is_live_capture_source(config.input.source) and not self.output_edit.text().strip():
-            config.output.target = ""
+        if (
+            _is_live_capture_source(config.input.source)
+            and not config.output.target
+            and not config.output.stream_url
+            and not self.live_preview_cb.isChecked()
+        ):
+            config.output.target = str(DEFAULT_LIVE_OUTPUT)
+            self.output_edit.setText(config.output.target)
         elif config.output.target:
             config.output.crf = min(config.output.crf, 18)
 
         config.realtime.output_delay_frames = max(0, int(self.output_delay_spin.value()))
+        if _is_live_capture_source(config.input.source) and config.realtime.output_delay_frames == 0:
+            config.realtime.output_delay_frames = 6
+        config.debug = self.realtime_debug_cb.isChecked()
+        if _is_live_capture_source(config.input.source):
+            # Keep live OCR responsive, but avoid over-throttling recognition quality.
+            is_gpu_device = str(config.ocr.device).strip().lower().startswith("gpu")
+            config.ocr.max_side_len = min(config.ocr.max_side_len, 960 if is_gpu_device else 768)
+            config.ocr.process_every_n_frames = min(max(2, config.ocr.process_every_n_frames), 4 if is_gpu_device else 6)
+            config.ocr.full_frame_interval = min(max(2, config.ocr.full_frame_interval), 3 if is_gpu_device else 4)
+            config.ocr.low_res_enhancement_enabled = True
+            config.ocr.heavy_retry_enabled = bool(config.ocr.heavy_retry_enabled or is_gpu_device)
+            config.ocr.adaptive_interval_factor = min(max(1.0, config.ocr.adaptive_interval_factor), 1.15 if is_gpu_device else 1.25)
+            config.realtime.pace_to_input_fps = False
+            config.realtime.max_lag_frames = min(max(config.realtime.max_lag_frames, 1.5), 3.0)
+            config.realtime.ocr_lag_threshold_frames = min(max(config.realtime.ocr_lag_threshold_frames, 0.8), 2.0)
+            config.realtime.max_drop_batch = min(max(config.realtime.max_drop_batch, 3), 6)
+            config.tracker.ttl_frames = min(max(config.tracker.ttl_frames, 8), 14)
 
         # 识别模式
         config.privacy.mode = self._current_mode()
@@ -1242,9 +1368,15 @@ class DesktopApp(QMainWindow):
         config.mask.replacement_text = ""
         config.mask.replacement_text_entities = []
         config.mask.forced_mask_regions = self._parse_forced_mask_regions()
+        selected_mask_style = _current_mask_style(self.mask_style_combo, fallback=config.mask.default_style)
+        config.mask.default_style = selected_mask_style
+        config.mask.forced_mask_style = _current_mask_style(
+            self.forced_mask_style_combo,
+            fallback=config.mask.forced_mask_style or selected_mask_style,
+        )
 
         for entity in enabled_entities:
-            config.mask.entity_styles[entity] = "mosaic"
+            config.mask.entity_styles[entity] = selected_mask_style
 
         config.mask.entity_padding.setdefault("PERSON", 12)
         config.mask.entity_min_widths.setdefault("PERSON", 72)
@@ -1289,6 +1421,14 @@ class DesktopApp(QMainWindow):
                 continue
             regions.append(region)
         return regions
+
+    def _apply_mask_style_defaults(self, config_path: str | Path) -> None:
+        try:
+            config = load_config(str(config_path))
+        except Exception:
+            return
+        _set_mask_style_combo(self.mask_style_combo, config.mask.default_style)
+        _set_mask_style_combo(self.forced_mask_style_combo, config.mask.forced_mask_style or config.mask.default_style)
 
     def _handle_mode_change(self, checked: bool) -> None:
         if not checked:
@@ -1337,7 +1477,7 @@ class DesktopApp(QMainWindow):
         input_source = self.input_edit.text().strip()
         output_target = self.output_edit.text().strip()
         stream_url = self.stream_url_edit.text().strip()
-        if not output_target and not stream_url and not (self.live_preview_cb.isChecked() and _is_live_capture_source(input_source)):
+        if not output_target and not stream_url and not self.live_preview_cb.isChecked():
             QMessageBox.warning(
                 self, "缺少输出",
                 "文件输入请先选择输出视频路径或填写推流地址；实时源可以只做本地预览。",
@@ -1361,6 +1501,7 @@ class DesktopApp(QMainWindow):
         self._frame_count = 0
         self._pii_count = 0
         self._tracked_count = 0
+        self._last_preview_frame_index = -1
         self._update_stats_labels()
 
         self._cancel_event = threading.Event()
@@ -1410,10 +1551,18 @@ class DesktopApp(QMainWindow):
                 self._sig_log.emit(f"自定义打码词: {', '.join(config.privacy.custom_mask_terms)}")
             self._sig_log.emit(f"输出延时帧: {config.realtime.output_delay_frames}")
 
+            if config.debug:
+                self._sig_log.emit("实时调试模式已开启：将打印 OCR 文本与敏感命中结果")
+
             def on_frame(stats: Any) -> None:
                 self._event_queue.put(("frame_stats", stats))
 
             def on_preview(frame: Any, stats: Any) -> None:
+                if stats.frame_index - self._last_preview_frame_index < PREVIEW_FRAME_INTERVAL:
+                    return
+                if self._event_queue.qsize() > MAX_EVENTS_PER_POLL:
+                    return
+                self._last_preview_frame_index = stats.frame_index
                 self._event_queue.put(("preview", (frame, stats.frame_index)))
 
             def on_log(message: str) -> None:
@@ -1437,14 +1586,16 @@ class DesktopApp(QMainWindow):
     # 事件轮询（主线程安全更新 UI）
     # -----------------------------------------------------------------------
     def _poll_events(self) -> None:
+        processed = 0
+        latest_preview: tuple[Any, int] | None = None
         try:
-            while True:
+            while processed < MAX_EVENTS_PER_POLL:
                 kind, payload = self._event_queue.get_nowait()
+                processed += 1
                 if kind == "log":
                     self._sig_log.emit(str(payload))
                 elif kind == "preview":
-                    frame, frame_index = payload
-                    self._sig_preview.emit(frame, frame_index)
+                    latest_preview = payload
                 elif kind == "done":
                     self._sig_done.emit(str(payload))
                 elif kind == "error":
@@ -1459,6 +1610,9 @@ class DesktopApp(QMainWindow):
                     self._append_log(f"鎵弿瀹炴椂璁惧澶辫触: {payload}")
         except queue.Empty:
             pass
+        if latest_preview is not None:
+            frame, frame_index = latest_preview
+            self._sig_preview.emit(frame, frame_index)
 
     # -----------------------------------------------------------------------
     # 信号槽处理
@@ -1497,7 +1651,7 @@ class DesktopApp(QMainWindow):
         self._tracked_count = stats.tracked_detection_count
         self._update_stats_labels()
 
-        if stats.frame_index % 10 == 0:
+        if stats.frame_index % 30 == 0:
             self._append_log(
                 f"frame={stats.frame_index} pii={stats.pii_detection_count} "
                 f"tracked={stats.tracked_detection_count} "
@@ -1600,7 +1754,7 @@ def run_desktop_app(smoke_ocr: bool = False) -> None:
 def _is_live_capture_source(source: str) -> bool:
     """判断输入源是否为实时采集源。"""
     normalized = source.strip().lower()
-    return normalized.startswith(("avfoundation:", "camera:", "dshow:"))
+    return normalized.startswith(("avfoundation:", "camera:", "dshow:", "window:", "screen:", "gdigrab:"))
 
 
 def _run_smoke_ocr_test(app: QApplication) -> None:
@@ -1613,12 +1767,7 @@ def _run_smoke_ocr_test(app: QApplication) -> None:
         from .config import load_config
         from .ocr_engine import PaddleOcrEngine
 
-        # Resolve config path from bundle or repo
-        bundle_dir = getattr(sys, "_MEIPASS", None)
-        if bundle_dir:
-            config_path = Path(bundle_dir) / "config" / "open_source_pipeline.json"
-        else:
-            config_path = ROOT / "config" / "open_source_pipeline.json"
+        config_path = _resolve_resource_file("config", "open_source_pipeline.json")
 
         if not config_path.exists():
             print(f"[SMOKE FAIL] Config not found: {config_path}", file=sys.stderr)

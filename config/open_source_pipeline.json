@@ -6,8 +6,8 @@
   },
   "output": {
     "target": "output/masked.mp4",
-    "codec": "libx264",
-    "preset": "veryfast",
+    "codec": "h264_nvenc",
+    "preset": "p4",
     "crf": 23,
     "stream_url": "",
     "stream_bitrate": "4M",
@@ -20,10 +20,10 @@
     "rec": true,
     "cls": false,
     "use_angle_cls": false,
-    "threshold": 0.4,
+    "threshold": 0.35,
     "detection_model_name": "PP-OCRv5_mobile_det",
     "recognition_model_name": "PP-OCRv5_mobile_rec",
-    "max_side_len": 960,
+    "max_side_len": 640,
     "process_every_n_frames": 4,
     "full_frame_interval": 3,
     "roi_padding": 32,
@@ -32,7 +32,8 @@
     "max_roi_count": 8,
     "max_roi_area_ratio": 0.65,
     "adaptive_interval_factor": 1.1,
-    "device": "auto",
+    "adaptive_interval_max_frames": 20,
+    "device": "gpu:0",
     "fallback_to_cpu": true,
     "warmup": true,
     "low_res_enhancement_enabled": true,
@@ -47,7 +48,7 @@
     "heavy_detection_model_name": "PP-OCRv5_server_det",
     "heavy_recognition_model_name": "PP-OCRv5_server_rec",
     "heavy_max_side_len": 1536,
-    "heavy_retry_enabled": true,
+    "heavy_retry_enabled": false,
     "heavy_retry_max_pixels": 921600,
     "heavy_retry_variants": [
       "clahe",
@@ -71,10 +72,10 @@
     "max_lag_frames": 5.0,
     "ocr_lag_threshold_frames": 2.0,
     "max_drop_batch": 5,
-    "capture_queue_size": 8,
-    "ocr_queue_size": 4,
-    "ocr_result_queue_size": 6,
-    "output_queue_size": 8
+    "capture_queue_size": 4,
+    "ocr_queue_size": 1,
+    "ocr_result_queue_size": 2,
+    "output_queue_size": 4
   },
   "privacy": {
     "enable_presidio": false,
@@ -97,11 +98,11 @@
   },
   "tracker": {
     "enabled": true,
-    "backend": "norfair",
+    "backend": "distance",
     "distance_threshold": 50.0,
     "hit_counter_max": 4,
     "initialization_delay": 1,
-    "ttl_frames": 10
+    "ttl_frames": 45
   },
   "mask": {
     "default_style": "solid",
@@ -114,7 +115,7 @@
       "PERSON": "mosaic",
       "PHONE_NUMBER": "solid",
       "ID_CARD": "solid",
-      "ADDRESS": "blur",
+      "ADDRESS": "solid",
       "CUSTOM_ID": "solid",
       "CUSTOM_TEXT": "solid"
     },

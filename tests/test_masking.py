@@ -49,6 +49,19 @@ class MaskingTests(unittest.TestCase):
         )
         self.assertFalse((masked == 255).all())
 
+    def test_replacement_text_candidates_cycle(self) -> None:
+        renderer = MaskRenderer(
+            MaskConfig(
+                replacement_text_enabled=True,
+                replacement_text_candidates=["***", "###", "XXX"],
+                replacement_text_strategy="cycle",
+            )
+        )
+        first = renderer._resolve_replacement_text(Detection(entity_type="PERSON", score=0.9, bbox=(0, 0, 1, 1), text="张三"))
+        second = renderer._resolve_replacement_text(Detection(entity_type="PERSON", score=0.9, bbox=(0, 0, 1, 1), text="李四"))
+        self.assertEqual(first, "***")
+        self.assertEqual(second, "###")
+
     def test_person_mask_uses_text_length_min_width(self) -> None:
         if np is None:
             self.skipTest("numpy is not available in the current environment")

@@ -8,7 +8,7 @@ Usage:
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 block_cipher = None
 
@@ -31,6 +31,12 @@ datas = [
     (str(PROJECT_ROOT / "config"), "config"),
     (str(PROJECT_ROOT / "samples"), "samples"),
 ]
+
+for package_name in ("paddlex", "opencv-contrib-python", "sentencepiece"):
+    try:
+        datas += copy_metadata(package_name)
+    except Exception:
+        pass
 
 model_cache = PROJECT_ROOT / ".model-cache"
 if model_cache.exists():
@@ -68,13 +74,22 @@ hiddenimports = [
     "json",
 ]
 
-for package_name in ("paddleocr", "paddle", "paddlenlp", "cnocr", "cnstd"):
+for package_name in ("paddleocr", "paddle", "paddlenlp", "cnocr", "cnstd", "sentencepiece"):
     package_datas, package_binaries, package_hiddenimports = _collect_optional(package_name)
     datas.extend(package_datas)
     # Filter out torch binaries
     binaries.extend([(src, dst) for src, dst in package_binaries if 'torch' not in src.lower()])
     # Filter out torch hidden imports
     hiddenimports.extend([imp for imp in package_hiddenimports if not imp.startswith('torch')])
+
+package_datas, package_binaries, package_hiddenimports = _collect_optional("paddlex")
+datas.extend(package_datas)
+binaries.extend([(src, dst) for src, dst in package_binaries if 'torch' not in src.lower()])
+hiddenimports.extend([imp for imp in package_hiddenimports if not imp.startswith('torch')])
+
+paddlex_home = Path.home() / ".paddlex"
+if paddlex_home.exists():
+    datas.append((str(paddlex_home), ".paddlex"))
 
 hiddenimports = sorted(set(hiddenimports))
 
@@ -85,7 +100,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[],
+    hookspath=[str(PROJECT_ROOT / "scripts" / "pyinstaller_hooks")],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[

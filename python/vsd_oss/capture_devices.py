@@ -21,6 +21,13 @@ class CaptureDevice:
     manufacturer: str = ""
 
 
+PREFERRED_CAPTURE_MODES: tuple[tuple[int, int], ...] = (
+    (1920, 1080),
+    (1280, 720),
+    (640, 480),
+)
+
+
 def _import_cv2_or_raise() -> object:
     try:
         import cv2
@@ -92,6 +99,145 @@ def _list_windows_camera_names() -> list[str]:
     return []
 
 
+def _load_json_from_stdout(command: list[str]) -> object | None:
+    try:
+        result = subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return None
+    payload = result.stdout.strip()
+    if not payload:
+        return None
+    try:
+        return json.loads(payload)
+    except json.JSONDecodeError:
+        return None
+
+
+def _normalize_windows_friendly_name(name: str) -> str:
+    value = re.sub(r"\s+", " ", (name or "").strip())
+    if value.lower().startswith("camera "):
+        value = value[7:].strip()
+    return value
+
+
+def _is_windows_video_friendly_name(name: str) -> bool:
+    normalized = _normalize_windows_friendly_name(name).lower()
+    if not normalized:
+        return False
+    blocked_keywords = (
+        "audio",
+        "airpods",
+        "hands-free",
+        "streaming service proxy",
+        "quality manager proxy",
+        "virtual audio",
+        "realtek",
+        "nvidia high definition",
+        "headset",
+        "speaker",
+        "microphone",
+    )
+    return not any(keyword in normalized for keyword in blocked_keywords)
+
+
+def _friendly_name_preference(name: str) -> tuple[int, int, str]:
+    normalized = _normalize_windows_friendly_name(name).lower()
+    score = 0
+    if any(keyword in normalized for keyword in ("ugreen", "capture", "cam link", "hdmi", "usb video")):
+        score += 100
+    if any(keyword in normalized for keyword in ("webcam", "integrated", "facetime", "front camera")):
+        score -= 50
+    return score, len(normalized), normalized
+
+
+def apply_preferred_capture_mode(capture: object, fps: float = 30.0) -> tuple[int, int, float]:
+    """Best-effort request for a sensible live-capture mode, preferring 1080p."""
+    width = 0
+    height = 0
+    actual_fps = 0.0
+    try:
+        cv2 = _import_cv2_or_raise()
+    except RuntimeError:
+        return width, height, actual_fps
+
+    for preferred_width, preferred_height in PREFERRED_CAPTURE_MODES:
+        try:
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, preferred_width)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, preferred_height)
+            if fps > 0:
+                capture.set(cv2.CAP_PROP_FPS, fps)
+        except Exception:
+            continue
+
+        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        actual_fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+        if width >= preferred_width and height >= preferred_height:
+            return width, height, actual_fps
+
+    width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    actual_fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+    return width, height, actual_fps
+
+
+def _dedupe_preserve_order(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in items:
+        normalized = _normalize_windows_friendly_name(item)
+        if not normalized:
+            continue
+        key = normalized.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(normalized)
+    return result
+
+
+def _list_windows_friendly_video_names() -> list[str]:
+    if sys.platform != "win32":
+        return []
+    parsed = _load_json_from_stdout(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            (
+                "Get-PnpDevice -PresentOnly | "
+                "Where-Object { $_.Class -in @('Camera','Image','MEDIA') } | "
+                "Select-Object Class,FriendlyName,InstanceId | ConvertTo-Json -Compress"
+            ),
+        ]
+    )
+    if parsed is None:
+        return []
+    if isinstance(parsed, dict):
+        rows = [parsed]
+    elif isinstance(parsed, list):
+        rows = [item for item in parsed if isinstance(item, dict)]
+    else:
+        return []
+
+    names: list[str] = []
+    for row in rows:
+        friendly_name = str(row.get("FriendlyName") or "").strip()
+        instance_id = str(row.get("InstanceId") or "").strip().upper()
+        if not _is_windows_video_friendly_name(friendly_name):
+            continue
+        if not any(marker in instance_id for marker in ("USB\\VID_", "SWD\\MMDEVAPI\\", "SW\\{")):
+            # Prefer USB / DirectShow-style devices and ignore unrelated transport layers.
+            continue
+        names.append(friendly_name)
+    return _dedupe_preserve_order(names)
+
+
 def _list_windows_dshow_video_names() -> list[str]:
     if sys.platform != "win32":
         return []
@@ -129,6 +275,51 @@ def _list_windows_dshow_video_names() -> list[str]:
         if match:
             devices.append(match.group(1).strip())
     return devices
+
+
+def _resolve_windows_probe_names(
+    device_indices: list[int],
+    probe_sizes: list[tuple[int, int]],
+    explicit_names: list[str],
+    fallback_label: str,
+) -> list[str]:
+    assigned: list[str] = [""] * len(device_indices)
+    seen: set[str] = set()
+    for position, raw_name in enumerate(explicit_names[: len(device_indices)]):
+        normalized = _normalize_windows_friendly_name(raw_name)
+        if not normalized:
+            continue
+        key = normalized.casefold()
+        if key in seen:
+            continue
+        assigned[position] = normalized
+        seen.add(key)
+
+    fallback_candidates = [
+        name
+        for name in _list_windows_friendly_video_names()
+        if name.casefold() not in seen
+    ]
+    fallback_candidates.sort(key=_friendly_name_preference, reverse=True)
+
+    unresolved_positions = [index for index, value in enumerate(assigned) if not value]
+    unresolved_positions.sort(
+        key=lambda pos: (
+            probe_sizes[pos][0] * probe_sizes[pos][1],
+            probe_sizes[pos][0],
+            probe_sizes[pos][1],
+            -device_indices[pos],
+        ),
+        reverse=True,
+    )
+    for position, candidate in zip(unresolved_positions, fallback_candidates):
+        assigned[position] = candidate
+        seen.add(candidate.casefold())
+
+    for position, device_index in enumerate(device_indices):
+        if not assigned[position]:
+            assigned[position] = f"{fallback_label} {device_index}"
+    return assigned
 
 
 def system_profiler_json(data_type: str) -> list[dict]:
@@ -242,21 +433,23 @@ def _probe_windows_video_devices(
     device_names: list[str],
     fallback_label: str,
 ) -> list[CaptureDevice]:
-    cv2 = _import_cv2_or_raise()
     devices: list[CaptureDevice] = []
+    opened_indices: list[int] = []
+    probe_sizes: list[tuple[int, int]] = []
     for index in range(max(0, max_index) + 1):
+        cv2 = _import_cv2_or_raise()
         cap = cv2.VideoCapture(index, api_preference)
         opened = cap.isOpened()
         if not opened:
             cap.release()
             continue
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        width, height, fps = apply_preferred_capture_mode(cap)
         cap.release()
+        opened_indices.append(index)
+        probe_sizes.append((width, height))
         devices.append(
             CaptureDevice(
-                name=device_names[index] if index < len(device_names) else f"{fallback_label} {index}",
+                name="",
                 model="",
                 unique_id=f"{source_prefix}:{index}",
                 source=f"{source_prefix}:{index}",
@@ -267,6 +460,9 @@ def _probe_windows_video_devices(
                 kind="video",
             )
         )
+    resolved_names = _resolve_windows_probe_names(opened_indices, probe_sizes, device_names, fallback_label)
+    for device, resolved_name in zip(devices, resolved_names):
+        device.name = resolved_name
     return devices
 
 

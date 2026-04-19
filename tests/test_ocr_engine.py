@@ -57,7 +57,7 @@ class OcrEngineTests(unittest.TestCase):
 
     def test_resolve_model_root_makes_relative_paths_workspace_local(self) -> None:
         resolved = _resolve_model_root(".model-cache/cnocr")
-        self.assertTrue(str(resolved).endswith(".model-cache/cnocr"))
+        self.assertEqual(resolved, Path.cwd() / ".model-cache" / "cnocr")
         self.assertIsInstance(resolved, Path)
 
 

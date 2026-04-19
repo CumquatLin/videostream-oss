@@ -2,9 +2,11 @@ import unittest
 import queue
 from unittest import mock
 
+from python.vsd_oss.config import PipelineConfig
 from python.vsd_oss.models import Detection, OcrResult
 from python.vsd_oss.pipeline import (
     _STOP,
+    _StickyRegionMemory,
     _build_low_res_focus_rois,
     _expand_bbox,
     _merge_bboxes,
@@ -13,7 +15,9 @@ from python.vsd_oss.pipeline import (
     _put_latest,
     _resolve_auto_capture_source,
     _select_render_state,
+    VideoPrivacyPipeline,
 )
+from python.vsd_oss.ffmpeg_io import build_ffmpeg_command, parse_ffmpeg_capture_source
 
 
 class PipelineHelperTests(unittest.TestCase):
@@ -78,6 +82,9 @@ class PipelineHelperTests(unittest.TestCase):
     def test_parse_capture_source_supports_dshow(self) -> None:
         self.assertEqual(_parse_capture_source("dshow:0"), ("dshow", "0"))
 
+    def test_parse_capture_source_supports_window_capture(self) -> None:
+        self.assertEqual(_parse_capture_source("window:OBS"), ("window", "OBS"))
+
     def test_parse_capture_source_dshow_with_spaces(self) -> None:
         self.assertEqual(_parse_capture_source("  dshow: 2  "), ("dshow", "2"))
 
@@ -94,12 +101,19 @@ class PipelineHelperTests(unittest.TestCase):
     @mock.patch("python.vsd_oss.pipeline._resolve_auto_capture_source", return_value="dshow:2")
     def test_open_video_capture_auto_reuses_resolved_backend(self, _mock_resolve) -> None:
         class _FakeCapture:
-            pass
+            def set(self, _prop_id, _value):
+                return True
+
+            def get(self, _prop_id):
+                return 0
 
         class _FakeCv2:
             CAP_DSHOW = 700
             CAP_MSMF = 1400
             CAP_AVFOUNDATION = 1200
+            CAP_PROP_FRAME_WIDTH = 3
+            CAP_PROP_FRAME_HEIGHT = 4
+            CAP_PROP_FPS = 5
 
             def __init__(self) -> None:
                 self.calls: list[tuple[int | str, int | None]] = []
@@ -114,6 +128,65 @@ class PipelineHelperTests(unittest.TestCase):
         self.assertIsInstance(capture, _FakeCapture)
         self.assertEqual(fake_cv2.calls, [(2, fake_cv2.CAP_DSHOW)])
         self.assertIn("dshow:2", desc)
+
+    def test_parse_ffmpeg_window_capture_source_reads_size_and_fps(self) -> None:
+        parsed = parse_ffmpeg_capture_source("window:OBS?size=1920x1080&fps=60")
+        self.assertEqual(parsed["input"], "title=OBS")
+        self.assertEqual(parsed["width"], 1920)
+        self.assertEqual(parsed["height"], 1080)
+        self.assertEqual(parsed["fps"], 60.0)
+
+    def test_nvenc_output_uses_cq_instead_of_crf(self) -> None:
+        command = build_ffmpeg_command(
+            "output/masked.mp4",
+            width=1280,
+            height=720,
+            fps=30.0,
+            codec="h264_nvenc",
+            preset="p4",
+            crf=23,
+            executable="ffmpeg",
+        )
+        self.assertIn("h264_nvenc", command)
+        self.assertIn("-cq", command)
+        self.assertNotIn("-crf", command)
+
+    def test_recommend_process_interval_caps_adaptive_growth(self) -> None:
+        config = PipelineConfig()
+        config.ocr.adaptive_interval_factor = 1.2
+        config.ocr.adaptive_interval_max_frames = 20
+        pipeline = VideoPrivacyPipeline(config)
+        interval = pipeline._recommend_process_interval(fps=25.0, base_interval=4, ocr_elapsed_ms=8000.0)
+        self.assertEqual(interval, 20)
+
+    def test_sticky_region_memory_bridges_short_gaps(self) -> None:
+        memory = _StickyRegionMemory(
+            enabled=True,
+            hold_frames=30,
+            padding=4,
+            right_expand=80,
+            min_score=0.5,
+            entities={"ADDRESS"},
+        )
+        frame0 = [Detection(entity_type="ADDRESS", score=0.9, bbox=(100, 100, 200, 130), text="地址: 福州市")]
+        out0 = memory.apply(0, frame0)
+        self.assertTrue(any(item.entity_type == "ADDRESS" for item in out0))
+
+        out_gap = memory.apply(12, [])
+        self.assertTrue(any(item.entity_type == "ADDRESS" for item in out_gap))
+
+    def test_sticky_region_memory_expires_after_hold_window(self) -> None:
+        memory = _StickyRegionMemory(
+            enabled=True,
+            hold_frames=5,
+            padding=4,
+            right_expand=80,
+            min_score=0.5,
+            entities={"ADDRESS"},
+        )
+        memory.apply(0, [Detection(entity_type="ADDRESS", score=0.9, bbox=(100, 100, 200, 130), text="地址: 福州市")])
+        out_expired = memory.apply(8, [])
+        self.assertEqual(out_expired, [])
 
 
 if __name__ == "__main__":

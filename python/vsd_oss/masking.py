@@ -44,6 +44,7 @@ def expand_bbox(bbox: BBox, padding: int, width: int, height: int, min_width: in
 class MaskRenderer:
     def __init__(self, config: MaskConfig) -> None:
         self._config = config
+        self._replacement_cursor = 0
 
     def apply(self, frame: Any, detections: list[Detection]) -> Any:
         if np is None:
@@ -54,10 +55,10 @@ class MaskRenderer:
             padding = self._config.entity_padding.get(detection.entity_type, self._config.default_padding)
             min_width, min_height = self._resolve_min_size(detection)
             bbox = expand_bbox(detection.bbox, padding, width, height, min_width=min_width, min_height=min_height)
-            style = self._config.entity_styles.get(detection.entity_type, self._config.default_style)
+            style = str(detection.metadata.get("mask_style_override") or self._config.entity_styles.get(detection.entity_type, self._config.default_style))
             if self._should_use_replacement_text(detection.entity_type):
                 style = "text"
-            self._apply_style(masked, bbox, style)
+            self._apply_style(masked, bbox, style, detection=detection)
         forced_style = self._config.forced_mask_style or self._config.default_style
         for region in self._config.forced_mask_regions:
             if len(region) != 4:
@@ -68,7 +69,7 @@ class MaskRenderer:
                 max(0, min(width, int(region[2]))),
                 max(0, min(height, int(region[3]))),
             )
-            self._apply_style(masked, bbox, forced_style)
+            self._apply_style(masked, bbox, forced_style, detection=None)
         return masked
 
     def _resolve_min_size(self, detection: Detection) -> tuple[int, int]:
@@ -83,7 +84,7 @@ class MaskRenderer:
         min_height = max(min_height, 26)
         return min_width, min_height
 
-    def _apply_style(self, frame: Any, bbox: BBox, style: str) -> None:
+    def _apply_style(self, frame: Any, bbox: BBox, style: str, detection: Detection | None = None) -> None:
         x1, y1, x2, y2 = bbox
         if x2 <= x1 or y2 <= y1:
             return
@@ -97,25 +98,43 @@ class MaskRenderer:
             frame[y1:y2, x1:x2] = self._blur(roi)
             return
         if style == "text":
-            self._draw_replacement_text(frame, bbox)
+            self._draw_replacement_text(frame, bbox, detection)
             return
         frame[y1:y2, x1:x2] = np.array([0, 0, 0], dtype=frame.dtype)
 
     def _should_use_replacement_text(self, entity_type: str) -> bool:
-        if not self._config.replacement_text:
+        if not self._config.replacement_text_enabled:
+            return False
+        if not self._config.replacement_text and not self._config.replacement_text_candidates:
             return False
         entities = self._config.replacement_text_entities
         return not entities or entity_type in entities
 
-    def _draw_replacement_text(self, frame: Any, bbox: BBox) -> None:
+    def _resolve_replacement_text(self, detection: Detection | None = None) -> str:
+        candidates = [item for item in self._config.replacement_text_candidates if (item or "").strip()]
+        if not candidates:
+            return self._config.replacement_text
+
+        strategy = (self._config.replacement_text_strategy or "cycle").strip().lower()
+        if strategy == "by_entity" and detection is not None:
+            key = f"{detection.entity_type}:{''.join((detection.text or '').split())}"
+            index = abs(hash(key)) % len(candidates)
+            return candidates[index]
+        if strategy == "cycle":
+            text = candidates[self._replacement_cursor % len(candidates)]
+            self._replacement_cursor += 1
+            return text
+        return candidates[0]
+
+    def _draw_replacement_text(self, frame: Any, bbox: BBox, detection: Detection | None = None) -> None:
         try:
             import cv2
         except ModuleNotFoundError:
-            self._apply_style(frame, bbox, "solid")
+            self._apply_style(frame, bbox, "solid", detection=detection)
             return
         x1, y1, x2, y2 = bbox
         frame[y1:y2, x1:x2] = np.array([0, 0, 0], dtype=frame.dtype)
-        text = self._config.replacement_text
+        text = self._resolve_replacement_text(detection)
         if not text:
             return
         text_scale = max(0.4, self._config.replacement_text_scale)
