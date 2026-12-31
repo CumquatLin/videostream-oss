@@ -1,0 +1,39 @@
+name: Video processing report / 视频处理反馈
+description: Report missed or excessive masking, capture issues or export failures.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic examples. Do not post private recordings, access tokens, stream URLs or raw OCR logs.
+        请用虚构信息复现，勿上传私有视频、密钥、推流地址或原始识别日志。
+  - type: dropdown
+    id: symptom
+    attributes:
+      label: What happened? / 问题类型
+      options:
+        - Missed mask / 漏遮
+        - Extra mask / 误遮
+        - Capture or stream / 采集或推流
+        - Export or playback / 导出或播放
+        - Other / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps / 复现步骤
+      description: Include the source type, profile, command and a frame number if available.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Expected and observed result / 预期和实际结果
+      description: What should stay visible? What should be covered?
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment / 运行环境
+      placeholder: VideoStream version, OS, Python version, OCR backend, CPU or GPU

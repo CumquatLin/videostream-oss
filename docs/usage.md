@@ -2,7 +2,7 @@
 
 ## 本地处理
 
-从仓库根目录运行命令。安装步骤见 [README](../README.md)。先用合成样片验证，再换成有权处理的输入。
+从仓库根目录运行命令。安装步骤见 [中文说明](../README.zh-CN.md)。先用合成样片验证，再换成有权处理的输入。
 
 ```bash
 python scripts/run_oss_pipeline.py --config config/open_source_pipeline.json --input samples/input.mp4 --output output/example.mp4 --no-preview
