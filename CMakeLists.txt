@@ -78,3 +78,13 @@ if(MSVC)
 else()
     target_compile_options(vsd_demo_console PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME console_callbacks COMMAND vsd_demo_console)
+    set_tests_properties(console_callbacks PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        PASS_REGULAR_EXPRESSION "demo completed with frames=[1-9][0-9]*"
+        TIMEOUT 30
+    )
+endif()
