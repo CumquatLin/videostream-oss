@@ -1,0 +1,103 @@
+{
+  "input": {
+    "source": "samples/input.mp4",
+    "reconnect_max_attempts": 5,
+    "reconnect_delay_seconds": 2.0
+  },
+  "output": {
+    "target": "output/superpower_high_speed_masked.mp4",
+    "codec": "libx264",
+    "preset": "veryfast",
+    "crf": 22
+  },
+  "ocr": {
+    "backend": "paddle",
+    "lang": "ch",
+    "threshold": 0.35,
+    "detection_model_name": "PP-OCRv5_mobile_det",
+    "recognition_model_name": "PP-OCRv5_mobile_rec",
+    "max_side_len": 960,
+    "process_every_n_frames": 1,
+    "full_frame_interval": 1,
+    "adaptive_interval_factor": 1.0,
+    "adaptive_interval_max_frames": 3,
+    "device": "auto",
+    "fallback_to_cpu": true,
+    "warmup": true,
+    "low_res_enhancement_enabled": true,
+    "low_res_trigger_max_side": 2160,
+    "low_res_upscale_factor": 2.0,
+    "low_res_preprocess_variants": [
+      "original",
+      "clahe"
+    ],
+    "heavy_retry_enabled": false
+  },
+  "realtime": {
+    "enabled": false,
+    "pace_to_input_fps": false,
+    "drop_frames_when_behind": false,
+    "output_delay_frames": 0,
+    "max_lag_frames": 999.0,
+    "ocr_lag_threshold_frames": 999.0,
+    "max_drop_batch": 0,
+    "capture_queue_size": 16,
+    "ocr_queue_size": 8,
+    "ocr_result_queue_size": 8,
+    "output_queue_size": 16
+  },
+  "privacy": {
+    "mode": "high_speed",
+    "name_detection_mode": "high_speed",
+    "custom_mask_terms_enabled": true,
+    "enable_presidio": false,
+    "enabled_entities": [
+      "PERSON",
+      "PHONE_NUMBER",
+      "ID_CARD",
+      "ADDRESS",
+      "CUSTOM_ID",
+      "CUSTOM_TEXT"
+    ],
+    "custom_keywords": [
+      "姓名",
+      "联系人",
+      "地址",
+      "住址",
+      "家庭住址",
+      "签到地点",
+      "手机号",
+      "手机号码",
+      "身份证号"
+    ],
+    "custom_mask_terms": []
+  },
+  "tracker": {
+    "enabled": true,
+    "backend": "distance",
+    "distance_threshold": 50.0,
+    "hit_counter_max": 6,
+    "initialization_delay": 1,
+    "ttl_frames": 20
+  },
+  "mask": {
+    "default_style": "solid",
+    "default_padding": 12,
+    "replacement_text_enabled": false,
+    "replacement_text_candidates": [
+      "***",
+      "###",
+      "XXX"
+    ],
+    "replacement_text_strategy": "cycle",
+    "entity_styles": {
+      "PERSON": "mosaic",
+      "PHONE_NUMBER": "solid",
+      "ID_CARD": "solid",
+      "ADDRESS": "blur",
+      "CUSTOM_ID": "solid",
+      "CUSTOM_TEXT": "mosaic"
+    }
+  },
+  "debug": false
+}

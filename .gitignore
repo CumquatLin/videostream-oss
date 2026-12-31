@@ -1,0 +1,77 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv-oss/
+.venv-build/
+*.egg
+
+# Build artifacts
+build/
+build_manual/
+build_manual_default/
+build_manual_ffmpeg/
+build_dll/
+dist/
+*.spec
+!scripts/vsd_desktop.spec
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets / local credentials
+.env
+.env.*
+
+# Models (large, download on demand)
+.model-cache/
+
+# Output
+output/
+!src/output/
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+
+# Local inputs, runtime state and machine-specific profiles
+.venv/
+.venv-*/
+.vsd-cache/
+.vsd-temp/
+.cache/
+.ruff_cache/
+.pytest_cache/
+*.local.json
+config/local/
+*.log
+*.db
+*.sqlite*
+*.pem
+*.key
+*.crt
+*.pfx
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.flv
+*.webm
+*.docx
+*.zip
+!samples/input.mp4
+VSD视频隐私遮盖系统_Demo/
+.paddleocr/
+.paddlex/
+.mplconfig/
+*.exe
+*.dll
+*.dylib

@@ -1,0 +1,111 @@
+{
+  "input": {
+    "source": "samples/input.mp4"
+  },
+  "output": {
+    "target": "output/location_phone_id_mosaic.mp4",
+    "codec": "libx264",
+    "preset": "veryfast",
+    "crf": 23
+  },
+  "ocr": {
+    "backend": "cnocr",
+    "threshold": 0.4,
+    "process_every_n_frames": 1,
+    "full_frame_interval": 1,
+    "roi_padding": 16,
+    "roi_merge_gap": 12,
+    "roi_min_size": 24,
+    "max_roi_count": 3,
+    "max_roi_area_ratio": 0.4,
+    "device": "cpu",
+    "warmup": false,
+    "low_res_enhancement_enabled": true,
+    "low_res_trigger_max_side": 720,
+    "low_res_upscale_factor": 4.0,
+    "low_res_preprocess_variants": [
+      "original",
+      "clahe"
+    ],
+    "heavy_retry_enabled": false,
+    "focus_region_names": [
+      "upper_text",
+      "lower_map"
+    ],
+    "cnocr_rec_model_name": "densenet_lite_136-gru",
+    "cnocr_det_model_name": "ch_PP-OCRv5_det",
+    "cnocr_context": "cpu",
+    "cnocr_rec_root": ".model-cache/cnocr",
+    "cnocr_det_root": ".model-cache/cnstd"
+  },
+  "privacy": {
+    "enable_presidio": false,
+    "enabled_entities": [
+      "ADDRESS",
+      "PHONE_NUMBER",
+      "ID_CARD"
+    ],
+    "custom_keywords": [
+      "地址",
+      "住址",
+      "地点",
+      "签到地点",
+      "定位",
+      "地图",
+      "附近",
+      "小区",
+      "学校",
+      "路口",
+      "手机号",
+      "身份证号"
+    ]
+  },
+  "tracker": {
+    "enabled": true,
+    "backend": "simple",
+    "distance_threshold": 24.0,
+    "hit_counter_max": 8,
+    "initialization_delay": 1,
+    "ttl_frames": 12
+  },
+  "mask": {
+    "default_style": "mosaic",
+    "default_padding": 18,
+    "default_min_width": 0,
+    "default_min_height": 0,
+    "entity_styles": {
+      "ADDRESS": "mosaic",
+      "PHONE_NUMBER": "mosaic",
+      "ID_CARD": "mosaic"
+    },
+    "entity_padding": {
+      "ADDRESS": 18,
+      "PHONE_NUMBER": 20,
+      "ID_CARD": 20
+    },
+    "entity_min_widths": {
+      "ADDRESS": 120,
+      "PHONE_NUMBER": 120,
+      "ID_CARD": 140
+    },
+    "entity_min_heights": {
+      "ADDRESS": 28,
+      "PHONE_NUMBER": 28,
+      "ID_CARD": 28
+    }
+  },
+  "realtime": {
+    "enabled": false,
+    "pace_to_input_fps": false,
+    "drop_frames_when_behind": false,
+    "output_delay_frames": 60,
+    "max_lag_frames": 3.0,
+    "ocr_lag_threshold_frames": 1.5,
+    "max_drop_batch": 2,
+    "capture_queue_size": 4,
+    "ocr_queue_size": 1,
+    "ocr_result_queue_size": 2,
+    "output_queue_size": 4
+  },
+  "debug": false
+}
