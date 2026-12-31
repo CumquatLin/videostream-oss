@@ -264,17 +264,22 @@ class FfmpegRawReader:
 
     def release(self) -> None:
         process = self._process
-        self._process = None
         if process is None:
             return
         try:
             process.terminate()
             process.wait(timeout=5)
-        except Exception:
-            try:
-                process.kill()
-            except Exception:
-                pass
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+            if self._stderr_thread is not None:
+                self._stderr_thread.join(timeout=2)
+            if process.stderr is not None:
+                process.stderr.close()
+            self._process = None
 
     def _read_exact(self, byte_count: int) -> bytes:
         assert self._process is not None and self._process.stdout is not None
@@ -436,18 +441,28 @@ class FfmpegRawWriter:
         self._writer.write(frame)
 
     def close(self) -> None:
-        if self._process is not None:
-            if self._process.stdin is not None:
+        process = self._process
+        if process is not None:
+            if process.stdin is not None:
                 try:
-                    self._process.stdin.close()
+                    process.stdin.close()
                 except BrokenPipeError:
                     pass
-            self._process.wait(timeout=30)
-            return_code = self._process.returncode
+            try:
+                return_code = process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
+            finally:
+                if self._stderr_thread is not None:
+                    self._stderr_thread.join(timeout=2)
+                if process.stderr is not None:
+                    process.stderr.close()
+                self._process = None
             if return_code != 0:
-                logger.warning("FFmpeg exited with return code %d", return_code)
-            else:
-                logger.info("FFmpeg finished successfully")
+                raise RuntimeError(f"FFmpeg failed to finalize the output (exit code {return_code})")
+            logger.info("FFmpeg finished successfully")
             return
 
         if self._writer is not None:

@@ -3,3 +3,4 @@ numpy==1.26.4
 opencv-contrib-python-headless==4.10.0.84
 PyQt5>=5.15,<6
 Pillow>=9
+imageio-ffmpeg>=0.6

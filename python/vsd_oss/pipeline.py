@@ -208,6 +208,9 @@ class VideoPrivacyPipeline:
         except ModuleNotFoundError as exc:
             raise RuntimeError("opencv-python is not installed. Install requirements from requirements-oss.txt first.") from exc
 
+        # FFmpeg opens its destination with -y. Reject aliases before opening
+        # either file, including symlinks and hard links to the source.
+        _check_local_output_paths(self._config)
         capture, capture_desc = _open_video_capture(self._config.input.source)
         if not capture.isOpened():
             permission_hint = ""
@@ -559,10 +562,12 @@ class VideoPrivacyPipeline:
         finally:
             stop_event.set()
             capture.release()
-            if writer is not None:
-                writer.close()
-            if stream_writer is not None:
-                stream_writer.close()
+            try:
+                if writer is not None:
+                    writer.close()
+            finally:
+                if stream_writer is not None:
+                    stream_writer.close()
 
     def _maybe_reload_watched_config(self, frame_index: int, emit_log: Callable[[str], None]) -> None:
         with self._state_lock:
@@ -807,6 +812,21 @@ class VideoPrivacyPipeline:
 
         block_targets = _merge_row_targets_to_blocks(row_targets)
         return block_targets or row_targets
+
+
+def _check_local_output_paths(config: PipelineConfig) -> None:
+    source = config.input.source
+    if "://" in source or not Path(source).is_file():
+        return
+    for target in (config.output.target, config.output.stream_url):
+        if not target or "://" in target:
+            continue
+        try:
+            same_file = Path(source).samefile(target)
+        except FileNotFoundError:
+            continue
+        if same_file:
+            raise ValueError("Input and output must refer to different files")
 
 
 def _put_latest(target_queue: queue.Queue[Any], item: Any) -> int:
